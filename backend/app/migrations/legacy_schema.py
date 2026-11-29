@@ -1,5 +1,3 @@
-from uuid import uuid4
-
 import asyncpg
 
 # Compare PostgreSQL's parsed definitions, including triggers and constraints, rather
@@ -63,6 +61,12 @@ SELECT kind, name, replace(definition::text, $1 || '.', 'public.') AS definition
 FROM definitions
 """
 
+_REFERENCE_SEARCH_PATH = """
+SELECT set_config(
+    'search_path', format('%I, public', current_setting('ecotrack.reference_schema')), true
+)
+"""
+
 
 async def _definitions(connection: asyncpg.Connection, schema: str) -> dict[tuple[str, str], str]:
     rows = await connection.fetch(_DEFINITIONS, schema)
@@ -78,9 +82,7 @@ async def initialize_schema(connection: asyncpg.Connection, ddl: str) -> None:
         return
 
     # Generate the reference in the same server without touching existing rows.
-    # The random identifier contains only ASCII letters, digits and underscores.
     # Roll the savepoint back so reference objects never persist.
-    shadow = f"ecotrack_reference_{uuid4().hex}"
     reference = connection.transaction()
     await reference.start()
     try:
@@ -92,45 +94,61 @@ async def initialize_schema(connection: asyncpg.Connection, ddl: str) -> None:
         )
         if extensions != 2:
             raise RuntimeError("Legacy EcoTrack database lacks PostGIS or pgcrypto in public")
-        await connection.execute(f"CREATE SCHEMA {shadow}")  # noqa: S608 - internally generated
-        await connection.execute(f"SET LOCAL search_path TO {shadow}, public")
+        await connection.execute(
+            """
+            DO $$
+            DECLARE
+                shadow text := 'ecotrack_reference_' || replace(gen_random_uuid()::text, '-', '');
+            BEGIN
+                EXECUTE format('CREATE SCHEMA %I', shadow);
+                PERFORM set_config('ecotrack.reference_schema', shadow, true);
+            END
+            $$
+            """
+        )
+        shadow: str = await connection.fetchval(
+            "SELECT current_setting('ecotrack.reference_schema')"
+        )
+        await connection.execute(_REFERENCE_SEARCH_PATH)
         await connection.execute(ddl)
         await connection.execute("SET LOCAL search_path TO pg_catalog")
         expected = await _definitions(connection, shadow)
         changed = sorted(
-            f"{kind} {name}" for kind, name in existing.keys() | expected.keys()
+            f"{kind} {name}"
+            for kind, name in existing.keys() | expected.keys()
             if existing.get((kind, name)) != expected.get((kind, name))
         )
         if changed:
             raise RuntimeError("Legacy EcoTrack schema differs: " + ", ".join(changed))
-        await _check_seed_data(connection, shadow)
+        await connection.execute(_REFERENCE_SEARCH_PATH)
+        await _check_seed_data(connection)
     finally:
         await reference.rollback()
     await connection.execute("SET LOCAL search_path TO public")
 
 
-async def _check_seed_data(connection: asyncpg.Connection, shadow: str) -> None:
+async def _check_seed_data(connection: asyncpg.Connection) -> None:
     # Enum labels match, but the reference and live enum types have different OIDs.
     # Compare identities and domain coefficients while preserving mutable shop inventory.
     missing = await connection.fetchval(
-        f"""
+        """
         SELECT EXISTS (
-            SELECT mode_code::text, co2_grams_per_km FROM {shadow}.transport_emission_catalog
+            SELECT mode_code::text, co2_grams_per_km FROM transport_emission_catalog
             EXCEPT SELECT mode_code::text, co2_grams_per_km FROM public.transport_emission_catalog
         ) OR EXISTS (
-            SELECT code FROM {shadow}.mascot_accessories
+            SELECT code FROM mascot_accessories
             EXCEPT SELECT code FROM public.mascot_accessories
         ) OR EXISTS (
-            SELECT code FROM {shadow}.badges_catalog
+            SELECT code FROM badges_catalog
             EXCEPT SELECT code FROM public.badges_catalog
         ) OR EXISTS (
-            SELECT id, slug FROM {shadow}.shop_partners
+            SELECT id, slug FROM shop_partners
             EXCEPT SELECT id, slug FROM public.shop_partners
         ) OR EXISTS (
-            SELECT id, sku FROM {shadow}.shop_items
+            SELECT id, sku FROM shop_items
             EXCEPT SELECT id, sku FROM public.shop_items
         )
-        """  # noqa: S608 - schema name is internally generated
+        """
     )
     if missing:
         raise RuntimeError("Legacy EcoTrack database is missing canonical seed data")

@@ -44,7 +44,8 @@ async def test_bbox_uses_index_on_25000_points(clustered: bool) -> None:
         (query,) = json.loads(raw)
         nodes = list(_plan_nodes(query["Plan"]))
         assert any(
-            node.get("Index Name") in {"idx_waste_points_geom_gist", "idx_waste_points_fractions_gin"}
+            node.get("Index Name")
+            in {"idx_waste_points_geom_gist", "idx_waste_points_fractions_gin"}
             and node["Node Type"] in {"Index Scan", "Bitmap Index Scan"}
             for node in nodes
         ), query

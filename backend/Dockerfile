@@ -94,4 +94,4 @@ COPY --from=builder --chown=ecotrack:ecotrack /app/app /app/app
 USER ecotrack
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", "--proxy-headers", "--no-access-log"]

@@ -80,6 +80,8 @@ async def _main(target_db: str) -> None:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Reapply authoritative EcoTrack erasures after restore")
+    parser = argparse.ArgumentParser(
+        description="Reapply authoritative EcoTrack erasures after restore"
+    )
     parser.add_argument("target_db")
     asyncio.run(_main(parser.parse_args().target_db))

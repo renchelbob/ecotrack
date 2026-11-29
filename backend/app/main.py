@@ -7,9 +7,12 @@ from typing import Literal
 
 import asyncpg
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict
+from starlette.exceptions import HTTPException
 
 from app.api.dependencies import get_database_pool
 
@@ -20,8 +23,9 @@ from app.api.errors import (
     catalog_exception_handler,
     load_catalog,
 )
-from app.config import PROJECT_ROOT, load_settings
+from app.api.rate_limit import RateLimitMiddleware
 from app.api.v1.router import register_v1_routes
+from app.config import PROJECT_ROOT, BrowserSettings, load_settings
 
 VERSION = "1.0.0"
 logger = logging.getLogger(__name__)
@@ -60,6 +64,14 @@ class ReadinessStatusResponse(BaseModel):
 
 app = FastAPI(title="EcoTrack Backend API", version=VERSION, lifespan=lifespan)
 app.add_exception_handler(CatalogException, catalog_exception_handler)
+app.add_middleware(RateLimitMiddleware)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=BrowserSettings().cors_allowed_origins,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+    expose_headers=["Retry-After"],
+)
 register_v1_routes(app)
 
 
@@ -78,6 +90,16 @@ async def validation_error(request: Request, exc: RequestValidationError) -> JSO
         for item in exc.errors()
     ]
     return await catalog_exception_handler(request, CatalogException("VALIDATION_ERROR", details))
+
+
+@app.exception_handler(HTTPException)
+async def framework_http_error(request: Request, exc: HTTPException) -> Response:
+    if exc.status_code == 400 and isinstance(exc.__cause__, UnicodeDecodeError):
+        details = [ErrorDetailItem(field="body", issue="JSON body must be encoded as UTF-8")]
+        return await catalog_exception_handler(
+            request, CatalogException("VALIDATION_ERROR", details)
+        )
+    return await http_exception_handler(request, exc)
 
 
 @app.exception_handler(Exception)

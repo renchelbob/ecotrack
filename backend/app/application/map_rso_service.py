@@ -177,8 +177,12 @@ async def _report_response(
 
 @retry_deadlock
 async def suggest_point(
-    connection: asyncpg.Connection, user_id: UUID, key: UUID, body: SuggestWastePointRequest,
-    *, session_id: UUID | None = None,
+    connection: asyncpg.Connection,
+    user_id: UUID,
+    key: UUID,
+    body: SuggestWastePointRequest,
+    *,
+    session_id: UUID | None = None,
 ) -> WastePointDetailResponse:
     async with connection.transaction():
         await user_repo.lock_user(connection, user_id, session_id=session_id)
@@ -225,6 +229,8 @@ async def _find_or_create_point(
     connection: asyncpg.Connection, body: SuggestWastePointRequest
 ) -> UUID:
     fractions = sorted(set(body.accepted_fractions))
+    # GiST narrows the radius search. Sort the candidates by spherical distance
+    # to avoid a geography KNN ordering error near the antimeridian.
     point_id = await connection.fetchval(
         """
         WITH location AS (
@@ -233,7 +239,7 @@ async def _find_or_create_point(
         SELECT w.id FROM waste_points w CROSS JOIN location l
         WHERE ST_DWithin(w.geog, l.geog, 15) AND w.accepted_fractions && $3::waste_fraction_code[]
           AND w.status <> 'removed'
-        ORDER BY w.geog <-> l.geog, w.id LIMIT 1
+        ORDER BY ST_Distance(w.geog, l.geog, false), w.id LIMIT 1
         """,
         body.lon,
         body.lat,

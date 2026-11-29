@@ -8,12 +8,19 @@ APP_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = APP_ROOT if (APP_ROOT / "contracts").is_dir() else APP_ROOT.parent
 
 
+class BrowserSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=PROJECT_ROOT / ".env", extra="ignore")
+
+    cors_allowed_origins: list[str] = Field(default_factory=list)
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=PROJECT_ROOT / ".env", extra="ignore")
 
     database_url: str
     db_pool_min_size: int = Field(default=4, ge=0)
     db_pool_max_size: int = Field(default=16, ge=1)
+    rate_limit_requests_per_minute: int = Field(default=120, gt=0)
     jwt_secret_key: SecretStr | None = None
     jwt_access_token_ttl_seconds: int = Field(default=900, ge=60, le=3600)
     jwt_refresh_token_ttl_days: int = Field(default=30, ge=1, le=90)

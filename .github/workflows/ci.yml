@@ -97,7 +97,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U ecotrack -d ecotrack"
+          --health-cmd="pg_isready -h 127.0.0.1 -U ecotrack -d ecotrack"
           --health-interval=5s
           --health-timeout=3s
           --health-retries=10
@@ -126,7 +126,24 @@ jobs:
   code-quality-gates:
     name: Code Quality Gates
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
+    env:
+      DATABASE_URL: postgresql://ecotrack:ci_test_password@127.0.0.1:5432/ecotrack
+      TEST_DATABASE_URL: postgresql://ecotrack:ci_test_password@127.0.0.1:5432/ecotrack
+    services:
+      postgis:
+        image: postgis/postgis:17-3.5-alpine
+        env:
+          POSTGRES_USER: ecotrack
+          POSTGRES_PASSWORD: ci_test_password
+          POSTGRES_DB: ecotrack
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -h 127.0.0.1 -U ecotrack -d ecotrack"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -142,22 +159,18 @@ jobs:
           uv pip compile pyproject.toml --python-version 3.14 > /dev/null
           uv pip compile pyproject.toml --group dev --python-version 3.14 > /dev/null
 
-      - name: Run backend linters and tests when Python modules exist
-        working-directory: backend
+      - name: Install PostgreSQL 17 archive tools
         run: |
-          PY_APP_FILES=$(find app -name "*.py" 2>/dev/null || true)
-          PY_TEST_FILES=$(find tests -name "*.py" 2>/dev/null || true)
-          if [ -n "$PY_APP_FILES" ] || [ -n "$PY_TEST_FILES" ]; then
-            uv sync --no-install-project
-            uv run ruff check app tests
-            uv run ruff format --check app tests
-            uv run basedpyright --level error
-            if find tests -name "test_*.py" | grep -q .; then
-              uv run pytest -v
-            fi
-          else
-            echo "Backend source directories contain placeholder skeletons only; lint/test gates ready for first feature PR." >> "$GITHUB_STEP_SUMMARY"
-          fi
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+
+      - name: Apply migrations to the backend test database
+        working-directory: backend
+        run: uv run --locked --group migrations alembic upgrade head
+
+      - name: Run mandatory backend quality gates
+        run: make verify-backend
 
       - name: Run mobile quality and architecture gates
         run: |
@@ -208,10 +221,13 @@ jobs:
 
       - name: Check runtime image footprint and smoke imports
         run: |
-          PY_KB=$(docker run --rm ecotrack-api:ci sh -c "du -sk /usr/local /app | awk '{s+=\$1} END {print s}'")
-          PY_MB=$((PY_KB / 1024))
+          python scripts/check_runtime_image.py ecotrack-api:ci
           UID_ACTUAL=$(docker run --rm ecotrack-api:ci id -u)
-          echo "Python 3.14 runtime + venv footprint: ${PY_MB} MB (budget <= 100 MB), UID=${UID_ACTUAL}" >> "$GITHUB_STEP_SUMMARY"
           test "$UID_ACTUAL" = "10001"
-          test "$PY_MB" -le 100
           docker run --rm ecotrack-api:ci python -c "import fastapi, asyncpg, pydantic, jwt, icontract; print('runtime-ok')"
+
+      - name: Build and check ETL target
+        run: |
+          docker build --target etl -t ecotrack-etl:ci ./backend
+          test "$(docker run --rm --entrypoint id ecotrack-etl:ci -un)" = "nobody"
+          docker run --rm --entrypoint osmium ecotrack-etl:ci --version

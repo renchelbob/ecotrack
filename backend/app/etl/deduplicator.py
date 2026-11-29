@@ -69,21 +69,21 @@ async def import_record(
             ON ST_DWithin(w.geog, s.geom::geography, 20.0)
         LEFT JOIN point_source_links own
           ON own.source_record_id = s.id AND own.waste_point_id = w.id
-        WHERE s.id = $1 AND w.status <> 'removed' AND (
-            own.source_record_id IS NOT NULL OR
-            CASE $2::text
-                WHEN 'general' THEN
-                    w.accepted_fractions = ARRAY['general_bin']::waste_fraction_code[]
-                WHEN 'fandomat' THEN w.title ILIKE '%Фандомат%' OR EXISTS (
-                    SELECT 1 FROM point_source_links l JOIN rso_source_records src
-                      ON src.id = l.source_record_id WHERE l.waste_point_id = w.id
-                      AND src.raw_tags->>'vending' = 'bottle_return'
-                )
-                WHEN 'hazardous' THEN w.accepted_fractions && $3::waste_fraction_code[]
-                ELSE w.accepted_fractions <> ARRAY['general_bin']::waste_fraction_code[]
-                     AND w.title NOT ILIKE '%Фандомат%'
-            END
-        )
+        WHERE s.id = $1 AND w.status <> 'removed'
+          AND $2::text = CASE
+              WHEN w.accepted_fractions = ARRAY['general_bin']::waste_fraction_code[]
+                  THEN 'general'
+              WHEN w.title ILIKE '%Фандомат%' OR EXISTS (
+                  SELECT 1 FROM point_source_links l JOIN rso_source_records src
+                    ON src.id = l.source_record_id WHERE l.waste_point_id = w.id
+                    AND (src.raw_tags->>'vending' = 'bottle_return'
+                         OR src.raw_tags->>'recycling_type' = 'machine')
+              ) THEN 'fandomat'
+              WHEN w.accepted_fractions <@ ARRAY['batteries', 'hazardous']::waste_fraction_code[]
+                  THEN 'hazardous'
+              ELSE 'recycling'
+          END
+          AND ($2 <> 'hazardous' OR w.accepted_fractions && $3::waste_fraction_code[])
         ORDER BY (own.source_record_id IS NOT NULL) DESC, w.geog <-> s.geom::geography, w.id
         LIMIT 1
         """,

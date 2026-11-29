@@ -45,9 +45,7 @@ async def daily_steps(
 async def upload_gps_batch(
     body: GpsTrackPointsBatchRequest, key: MutationKey, user: AuthUser, connection: Db
 ) -> GpsTrackPointsBatchResponse:
-    return await ingest_track(
-        connection, user.user_id, body, key=key, session_id=user.session_id
-    )
+    return await ingest_track(connection, user.user_id, body, key=key, session_id=user.session_id)
 
 
 @router.get(
@@ -74,7 +72,12 @@ async def replace_daily_allocations(
     connection: Db,
 ) -> DailyActivityDetailResponse:
     return await save_allocations(
-        connection, user.user_id, activity_date, body.allocations, key=key, session_id=user.session_id
+        connection,
+        user.user_id,
+        activity_date,
+        body.allocations,
+        key=key,
+        session_id=user.session_id,
     )
 
 

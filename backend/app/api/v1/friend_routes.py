@@ -106,5 +106,10 @@ async def nudge(
 ) -> WakeupNudgeResponse:
     provider = _provider(settings.push_provider_backend, settings.fcm_service_account_json_path)
     return await friends_service.nudge(
-        connection, principal.user_id, friend_user_id, key, provider, session_id=principal.session_id
+        connection,
+        principal.user_id,
+        friend_user_id,
+        key,
+        provider,
+        session_id=principal.session_id,
     )

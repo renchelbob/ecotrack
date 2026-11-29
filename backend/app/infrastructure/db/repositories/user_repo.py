@@ -1,3 +1,4 @@
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
 import asyncpg
@@ -28,6 +29,18 @@ async def load_points_balance(connection: asyncpg.Connection, user_id: UUID) -> 
     if not isinstance(balance, int):
         raise CatalogException("AUTH_TOKEN_INVALID")
     return balance
+
+
+async def local_today(connection: asyncpg.Connection, user_id: UUID) -> date:
+    latest_offset: int | None = await connection.fetchval(
+        """
+        SELECT timezone_offset_minutes FROM daily_step_summaries
+        WHERE user_id = $1 ORDER BY activity_date DESC LIMIT 1
+        """,
+        user_id,
+    )
+    offset = latest_offset if latest_offset is not None else 180
+    return (datetime.now(UTC) + timedelta(minutes=offset)).date()
 
 
 async def load_profile(connection: asyncpg.Connection, user_id: UUID) -> UserProfileResponse:

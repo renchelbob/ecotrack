@@ -40,7 +40,7 @@ class LedgerActivityMachine(RuleBasedStateMachine):
     async def _setup(self) -> None:
         self.connection = await asyncpg.connect(os.environ["TEST_DATABASE_URL"])
         await configure_connection(self.connection)
-        self.transaction = self.connection.transaction()
+        self.transaction = self.connection.transaction(isolation="repeatable_read")
         await self.transaction.start()
         suffix = uuid4().hex.upper()
         await self.connection.execute(
@@ -160,7 +160,9 @@ class LedgerActivityMachine(RuleBasedStateMachine):
             assert row["lifetime_points_earned"] == row["ledger_earned"]
             if self.point_count:
                 route = await read_activity(self.connection, self.user, self.today)
-                assert [point.seq_no for point in route.track_points] == list(range(self.point_count))
+                assert [point.seq_no for point in route.track_points] == list(
+                    range(self.point_count)
+                )
                 summary = route.summary
                 assert summary.total_co2_saved_grams == (
                     summary.allocated_co2_saved_grams + summary.auto_default_co2_saved_grams

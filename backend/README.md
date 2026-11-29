@@ -162,9 +162,9 @@ docker compose --profile etl run --rm etl --source osm_pbf --input /data/osm/rec
 `ECOTRACK_BASE_URL` для адреса стенда. С действующим
 `ECOTRACK_ACCESS_TOKEN` с разрешением на шаги сценарий последовательно
 проверяет карту переработки, синхронизацию шагов и статистику.
-По умолчанию проверяется `/readyz`.
+Для запуска k6 с одним токеном задайте повышенный
+`RATE_LIMIT_REQUESTS_PER_MINUTE` только на выделенном стенде.
 
-На стенде с лимитом в одно ядро API запускается одним процессом Uvicorn.
 Для воспроизводимого замера задайте `ECOTRACK_API_CPUSET` и
 `ECOTRACK_POSTGRES_CPUSET` в окружении Docker Compose. Выберите по одному
 логическому CPU на разных физических ядрах по выводу `lscpu -e=CPU,CORE`.
@@ -198,23 +198,16 @@ leaves the target isolated for investigation.
 Uvicorn supplies the peer IP for the consent and session audit. Configure
 FORWARDED_ALLOW_IPS with the actual reverse proxy addresses when forwarding
 client IPs, and leave other peers untrusted.
+When host Caddy connects through a loopback-published Docker port, use the
+bridge gateway address if that is the peer seen by the container. Keep the
+published API port on loopback for that deployment.
+
+Set `CORS_ALLOWED_ORIGINS` to a JSON list of browser origins, for example
+`["https://tools.example.org"]`. The default list is empty.
+`RATE_LIMIT_REQUESTS_PER_MINUTE` sets the sliding-window budget per user or
+anonymous IP in each Uvicorn worker. Health probes remain outside the budget.
 
 
 Для ежедневной ротации на VPS выполняйте `backup`, а после успешного создания
 архива запускайте `prune /var/backups/ecotrack-postgres`. Ротация удаляет
 архивы скрипта и их контрольные суммы по достижении возраста 14 суток.
-
-## Подключение трёх модулей Dev 1
-
-- `OutboxDispatcher` создаётся один раз на SQLite-хранилище пользователя. Клиент
-  передаёт реализацию `OutboxStore` и отправку HTTP-запроса с исходным
-  `Idempotency-Key`. Запись в очередь, объединение ещё не отправленных операций
-  и обновление локальной сущности выполняются в транзакциях DAO. После записи
-  вызывается `wake()`, при смене сети — `setOnline()`, при выходе — `close()`.
-- `MascotVectorPainter` получает настроение, фазу дыхания от контроллера
-  анимации, состояние нажатия и коды экипированных аксессуаров. Его передают
-  в `CustomPaint` внутри `RepaintBoundary`.
-- `MapActivityScreen` принимает данные маршрутов, точки РСО и источник тайлов.
-  Клиент передаёт функции запроса точек в видимой области, открытия карточки
-  точки и сохранения участка. Для редактирования нужны исходные номера точек
-  и коэффициенты транспорта из API.

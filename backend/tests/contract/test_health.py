@@ -28,3 +28,20 @@ def test_ready_with_postgis(monkeypatch: pytest.MonkeyPatch) -> None:
         payload = readiness.json()
         assert payload["postgres_connected"] is True
         assert payload["postgis_version"].startswith("3.5")
+
+
+def test_rate_limit_uses_client_ip_and_exempts_health_probes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://invalid:invalid@127.0.0.1:1/invalid")
+    monkeypatch.setenv("RATE_LIMIT_REQUESTS_PER_MINUTE", "2")
+    with TestClient(app, client=("192.0.2.17", 1234)) as client:
+        for _ in range(2):
+            assert client.get("/api/v1/users/me").status_code == 401
+        limited = client.get("/api/v1/users/me")
+        assert limited.status_code == 429
+        assert limited.json()["error_code"] == "RATE_LIMIT_EXCEEDED"
+        assert 0 < int(limited.headers["Retry-After"]) <= 60
+        assert client.get("/healthz").status_code == 200
+    with TestClient(app, client=("192.0.2.18", 1234)) as other:
+        assert other.get("/api/v1/users/me").status_code == 401

@@ -29,7 +29,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U ecotrack -d ecotrack"
+          --health-cmd="pg_isready -h 127.0.0.1 -U ecotrack -d ecotrack"
           --health-interval=5s
           --health-timeout=3s
           --health-retries=10
@@ -58,15 +58,19 @@ jobs:
             ghcr.io/renchelbob/ecotrack-api:staging
             ghcr.io/renchelbob/ecotrack-api:sha-${{ github.sha }}
 
+      - name: Build and publish staging migration image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          target: migrations
+          push: true
+          tags: ghcr.io/renchelbob/ecotrack-migrate:sha-${{ github.sha }}
+
       - name: Run deployment readiness smoke check
-        env:
-          PGPASSWORD: staging_smoke_password
         run: |
-          if ! command -v psql >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends postgresql-client
-          fi
-          psql -h 127.0.0.1 -U ecotrack -d ecotrack -v ON_ERROR_STOP=1 -f contracts/schema.sql
+          docker run --rm --network host -v "$PWD/contracts:/contracts:ro" \
+            -e DATABASE_URL=postgresql://ecotrack:staging_smoke_password@127.0.0.1:5432/ecotrack \
+            ghcr.io/renchelbob/ecotrack-migrate:sha-${{ github.sha }}
           docker run --rm ghcr.io/renchelbob/ecotrack-api:staging \
             python -c "import fastapi, asyncpg, pydantic, jwt, icontract; print('staging-runtime-ready')"
 
@@ -90,27 +94,40 @@ jobs:
                 - "127.0.0.1:5432:5432"
               volumes:
                 - ecotrack_pgdata:/var/lib/postgresql/data
-                - ./contracts/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
               healthcheck:
-                test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ecotrack} -d ${POSTGRES_DB:-ecotrack}"]
+                test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-ecotrack} -d ${POSTGRES_DB:-ecotrack}"]
                 interval: 5s
                 timeout: 3s
                 retries: 10
+            migrate:
+              image: ghcr.io/renchelbob/ecotrack-migrate:__IMAGE_TAG__
+              restart: "no"
+              env_file: .env
+              environment:
+                DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://ecotrack:ecotrack_dev_password_2026@db:5432/ecotrack}
+              volumes:
+                - ./contracts:/contracts:ro
+              depends_on:
+                db:
+                  condition: service_healthy
             api:
-              image: ghcr.io/renchelbob/ecotrack-api:staging
+              image: ghcr.io/renchelbob/ecotrack-api:__IMAGE_TAG__
               restart: unless-stopped
               env_file:
                 - .env
+              environment:
+                DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://ecotrack:ecotrack_dev_password_2026@db:5432/ecotrack}
               ports:
                 - "${API_BIND_HOST:-127.0.0.1}:8000:8000"
               volumes:
                 - ./contracts/error_catalog.json:/app/contracts/error_catalog.json:ro
               depends_on:
-                db:
-                  condition: service_healthy
+                migrate:
+                  condition: service_completed_successfully
           volumes:
             ecotrack_pgdata:
           EOF
+          sed -i "s/__IMAGE_TAG__/sha-$GITHUB_SHA/g" /tmp/staging-bundle/docker-compose.deploy.yml
 
       - name: Upload staging deploy bundle artifact
         uses: actions/upload-artifact@v4
@@ -149,6 +166,14 @@ jobs:
             ghcr.io/renchelbob/ecotrack-api:${{ github.ref_name }}
             ghcr.io/renchelbob/ecotrack-api:latest
 
+      - name: Build and publish release migration image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          target: migrations
+          push: true
+          tags: ghcr.io/renchelbob/ecotrack-migrate:${{ github.ref_name }}
+
       - name: Package production deploy bundle
         env:
           RELEASE_TAG: ${{ github.ref_name }}
@@ -171,24 +196,36 @@ jobs:
                 - "127.0.0.1:5432:5432"
               volumes:
                 - ecotrack_pgdata:/var/lib/postgresql/data
-                - ./contracts/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
               healthcheck:
-                test: ["CMD-SHELL", "pg_isready -U \${POSTGRES_USER:-ecotrack} -d \${POSTGRES_DB:-ecotrack}"]
+                test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \${POSTGRES_USER:-ecotrack} -d \${POSTGRES_DB:-ecotrack}"]
                 interval: 5s
                 timeout: 3s
                 retries: 10
+            migrate:
+              image: ghcr.io/renchelbob/ecotrack-migrate:${RELEASE_TAG}
+              restart: "no"
+              env_file: .env
+              environment:
+                DATABASE_URL: \${COMPOSE_DATABASE_URL:?COMPOSE_DATABASE_URL is required}
+              volumes:
+                - ./contracts:/contracts:ro
+              depends_on:
+                db:
+                  condition: service_healthy
             api:
               image: ghcr.io/renchelbob/ecotrack-api:${RELEASE_TAG}
               restart: unless-stopped
               env_file:
                 - .env
+              environment:
+                DATABASE_URL: \${COMPOSE_DATABASE_URL:?COMPOSE_DATABASE_URL is required}
               ports:
                 - "\${API_BIND_HOST:-127.0.0.1}:8000:8000"
               volumes:
                 - ./contracts/error_catalog.json:/app/contracts/error_catalog.json:ro
               depends_on:
-                db:
-                  condition: service_healthy
+                migrate:
+                  condition: service_completed_successfully
           volumes:
             ecotrack_pgdata:
           EOF

@@ -37,7 +37,7 @@ verify-backend-static:
 	uv run --locked --directory backend ruff check app tests
 	uv run --locked --directory backend ruff format --check app tests
 	uv run --locked --directory backend basedpyright --level error
-	uvx semgrep --config auto --config backend/.semgrep.yml --error backend/app
+	uvx --python 3.14 semgrep --config auto --config backend/.semgrep.yml --error backend/app
 
 verify-backend:
 	$(MAKE) verify-contracts

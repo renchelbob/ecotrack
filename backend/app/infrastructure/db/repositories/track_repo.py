@@ -1,12 +1,17 @@
 from collections.abc import Sequence
 from datetime import date
+from decimal import Decimal
 from uuid import UUID
 
 import asyncpg
 
 from app.api.errors import CatalogException
 from app.api.v1.route_models import GpsTrackPointClassified, GpsTrackPointInput
-from app.domain.motion_classifier import MotionRejected, classify_interval
+from app.domain.motion_classifier import (
+    MotionRejected,
+    classify_interval,
+    compute_reboot_safe_step_delta,
+)
 
 POINT_FIELDS = (
     "seq_no",
@@ -181,21 +186,23 @@ async def classify_points(
     classified: list[GpsTrackPointClassified] = []
     for point, row in zip(points, distances, strict=True):
         distance = row["distance_m"]
-        if distance > 999_999.99:
+        if distance > Decimal("999999.99"):
             raise CatalogException("TRACK_POINT_INVALID_GEOMETRY")
         steps, motion = 0, "stationary"
         if previous_at is not None:
+            elapsed = point.recorded_at - previous_at
+            seconds = Decimal(elapsed.days * 86400 + elapsed.seconds)
+            seconds += Decimal(elapsed.microseconds).scaleb(-6)
+            steps = compute_reboot_safe_step_delta(previous_steps, point.cumulative_steps)
             try:
-                interval = classify_interval(
-                    float(distance),
-                    max(1.0, (point.recorded_at - previous_at).total_seconds()),
-                    point.accuracy_m,
-                    previous_steps,
-                    point.cumulative_steps,
+                motion = classify_interval(
+                    max(Decimal(1), seconds),
+                    distance,
+                    steps,
+                    Decimal(str(point.accuracy_m)),
                 )
             except MotionRejected as exc:
                 raise CatalogException(str(exc)) from exc
-            steps, motion = interval.delta_steps, interval.motion_class
         classified.append(
             GpsTrackPointClassified.model_validate(
                 point.model_dump()

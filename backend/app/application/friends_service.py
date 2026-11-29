@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
@@ -14,7 +14,7 @@ from app.api.v1.friend_models import (
     LeaderboardEntry,
     WakeupNudgeResponse,
 )
-from app.application.social_service import MOSCOW_OFFSET, require_active_account
+from app.application.social_service import require_active_account
 from app.infrastructure.db.repositories import badge_repo, user_repo
 from app.infrastructure.db.transactions import retry_deadlock
 from app.infrastructure.push.base import PushNotificationProvider
@@ -26,10 +26,10 @@ def _week(today: date) -> tuple[date, date]:
 
 
 async def list_friends(connection: asyncpg.Connection, user_id: UUID) -> FriendsOverviewResponse:
-    today = datetime.now(MOSCOW_OFFSET).date()
-    start, end = _week(today)
     async with connection.transaction(isolation="repeatable_read", readonly=True):
         await require_active_account(connection, user_id)
+        today = await user_repo.local_today(connection, user_id)
+        start, end = _week(today)
         own_code = await connection.fetchval("SELECT friend_code FROM users WHERE id = $1", user_id)
         if not isinstance(own_code, str):
             raise CatalogException("AUTH_TOKEN_INVALID")
@@ -89,10 +89,10 @@ async def list_friends(connection: asyncpg.Connection, user_id: UUID) -> Friends
 
 
 async def leaderboard(connection: asyncpg.Connection, user_id: UUID) -> FriendsLeaderboardResponse:
-    today = datetime.now(MOSCOW_OFFSET).date()
-    start, end = _week(today)
     async with connection.transaction(isolation="repeatable_read", readonly=True):
         await require_active_account(connection, user_id)
+        today = await user_repo.local_today(connection, user_id)
+        start, end = _week(today)
         rows = await connection.fetch(
             """
             WITH circle AS (
@@ -135,8 +135,12 @@ async def leaderboard(connection: asyncpg.Connection, user_id: UUID) -> FriendsL
 
 @retry_deadlock
 async def send_request(
-    connection: asyncpg.Connection, user_id: UUID, key: UUID, friend_code: str,
-    *, session_id: UUID | None = None,
+    connection: asyncpg.Connection,
+    user_id: UUID,
+    key: UUID,
+    friend_code: str,
+    *,
+    session_id: UUID | None = None,
 ) -> FriendshipRecord:
     async with connection.transaction():
         await user_repo.lock_user(connection, user_id, session_id=session_id)
@@ -185,8 +189,12 @@ async def send_request(
 
 @retry_deadlock
 async def reply(
-    connection: asyncpg.Connection, user_id: UUID, friendship_id: UUID, action: FriendAction,
-    *, session_id: UUID | None = None,
+    connection: asyncpg.Connection,
+    user_id: UUID,
+    friendship_id: UUID,
+    action: FriendAction,
+    *,
+    session_id: UUID | None = None,
 ) -> FriendshipRecord:
     async with connection.transaction():
         # The requester can receive a badge upon accepting, so take both user locks in order.
@@ -198,7 +206,9 @@ async def reply(
         if not isinstance(parties, UUID):
             raise CatalogException("FRIENDSHIP_NOT_FOUND")
         for uid in sorted((user_id, parties)):
-            await user_repo.lock_user(connection, uid, session_id=session_id if uid == user_id else None)
+            await user_repo.lock_user(
+                connection, uid, session_id=session_id if uid == user_id else None
+            )
         await require_active_account(connection, user_id)
         row = await connection.fetchrow(
             "SELECT * FROM friendships WHERE id = $1 AND addressee_id = $2 FOR UPDATE",
@@ -212,7 +222,7 @@ async def reply(
             if result.status != "pending":
                 raise CatalogException("FRIENDSHIP_NOT_FOUND")
             await connection.execute("DELETE FROM friendships WHERE id = $1", friendship_id)
-            return result.model_copy(update={"responded_at": datetime.now(MOSCOW_OFFSET)})
+            return result.model_copy(update={"responded_at": datetime.now(UTC)})
         return await _set_reply_status(connection, result, action)
 
 
@@ -238,8 +248,11 @@ async def _set_reply_status(
 
 
 async def remove(
-    connection: asyncpg.Connection, user_id: UUID, friend_id: UUID,
-    *, session_id: UUID | None = None,
+    connection: asyncpg.Connection,
+    user_id: UUID,
+    friend_id: UUID,
+    *,
+    session_id: UUID | None = None,
 ) -> None:
     async with connection.transaction():
         await user_repo.lock_user(connection, user_id, session_id=session_id)
@@ -291,7 +304,7 @@ async def nudge(
             key,
             user_id,
             friend_id,
-            datetime.now(MOSCOW_OFFSET).date(),
+            await user_repo.local_today(connection, user_id),
         )
         if row is None:
             raise CatalogException("WAKEUP_NUDGE_DAILY_COOLDOWN")

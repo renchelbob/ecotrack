@@ -15,6 +15,7 @@ from app.api.v1.auth_models import (
     UserProfileResponse,
 )
 from app.application.account_service import erase_account
+from app.application.activity_service import assert_activity_access
 from app.infrastructure.db.repositories.user_repo import load_profile, lock_user
 
 router = APIRouter(prefix=f"{API_PREFIX}/users/me")
@@ -43,7 +44,11 @@ async def delete_profile(
     settings: AppSettings,
 ) -> AccountDeletionReceiptResponse:
     return await erase_account(
-        connection, settings, principal.user_id, body.deletion_reason, session_id=principal.session_id
+        connection,
+        settings,
+        principal.user_id,
+        body.deletion_reason,
+        session_id=principal.session_id,
     )
 
 
@@ -59,11 +64,13 @@ async def update_profile(
     user_id = principal.user_id
     async with connection.transaction():
         await lock_user(connection, user_id, session_id=principal.session_id)
-        active = await connection.fetchval(
-            "SELECT is_152fz_consent_active FROM users WHERE id = $1", user_id
+        user = await connection.fetchrow(
+            "SELECT is_152fz_consent_active, requires_formal_phone FROM users WHERE id = $1",
+            user_id,
         )
-        if not active:
-            raise CatalogException("FZ152_CONSENT_REVOKED")
+        if user is None:
+            raise CatalogException("AUTH_TOKEN_INVALID")
+        assert_activity_access(user)
         if body.is_gps_tracking_enabled:
             allowed = await connection.fetchval(
                 """
@@ -153,7 +160,8 @@ async def record_consent(
         row = await connection.fetchrow(
             """
             INSERT INTO fz152_consent_journal
-                (id, user_id, policy_version, action, consent_scope, ip_address, user_agent, recorded_at)
+                (id, user_id, policy_version, action, consent_scope,
+                 ip_address, user_agent, recorded_at)
             VALUES ($1, $2, $3, $4::consent_action_type, $5::jsonb, $6::inet, $7, clock_timestamp())
             ON CONFLICT (id) DO NOTHING
             RETURNING id, policy_version, action, consent_scope, recorded_at

@@ -1,5 +1,5 @@
+from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
-from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated
 
 import asyncpg
@@ -18,6 +18,7 @@ from app.api.v1.activity_models import (
 )
 from app.application.activity_service import assert_activity_access, to_activity_summary
 from app.application.auth_service import AccessSession
+from app.domain.equivalents import compute_eco_equivalents
 
 router = APIRouter(prefix=f"{API_PREFIX}/stats", tags=["Statistics"])
 ERRORS: dict[int | str, dict[str, type[ErrorResponse]]] = {
@@ -50,17 +51,7 @@ async def _stats_user(connection: asyncpg.Connection, session: AccessSession) ->
 
 
 def _equivalents(grams: int) -> EcoEquivalentsMetrics:
-    value = Decimal(grams)
-    return EcoEquivalentsMetrics(
-        total_co2_saved_grams=grams,
-        trees_planted_equivalent=float(
-            (value / 20000).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
-        ),
-        car_km_avoided=float((value / 192).quantize(Decimal(".1"), rounding=ROUND_HALF_UP)),
-        smartphone_charges_equivalent=int(value // Decimal("8.22")),
-        plastic_bottles_recycled_equivalent=int(value // Decimal("82.80")),
-        led_bulb_hours_equivalent=int(value // Decimal("3.40")),
-    )
+    return EcoEquivalentsMetrics.model_validate(asdict(compute_eco_equivalents(grams)))
 
 
 def _local_date(user: asyncpg.Record) -> date:

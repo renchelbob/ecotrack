@@ -3,7 +3,7 @@ import os
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID, uuid4, uuid7
 
@@ -23,7 +23,6 @@ from app.api.v1.activity_models import SyncDailyStepsRequest
 from app.application.activity_service import sync_steps
 from app.application.auth_service import AccessSession, Principal
 from app.application.ledger_shop_service import checkout
-from app.application.social_service import MOSCOW_OFFSET
 from app.config import Settings
 from app.infrastructure.db.pool import configure_connection
 from app.infrastructure.db.repositories.user_repo import load_profile, lock_user
@@ -33,6 +32,7 @@ from app.main import app
 pytestmark = pytest.mark.skipif("TEST_DATABASE_URL" not in os.environ, reason="requires PostGIS")
 
 FINGERPRINT = "test-installation-001"
+MOSCOW_OFFSET = timezone(timedelta(hours=3))
 
 
 @pytest.fixture(scope="module")
@@ -666,12 +666,30 @@ def test_shop_grants_virtual_inventory_and_freeze_can_be_activated_once(
     )
     assert duplicate.json()["error_code"] == "SHOP_ACCESSORY_ALREADY_OWNED"
     mutation = {**bearer, "Idempotency-Key": str(uuid7())}
+    without_streak = oauth_client.post(FREEZE_URL, headers=mutation)
+    assert without_streak.status_code == 400
+    assert without_streak.json()["error_code"] == "STREAK_FREEZE_NOT_NEEDED"
+    today = datetime.now(MOSCOW_OFFSET).date()
+    for days_ago in (3, 2):
+        synced = oauth_client.put(
+            "/api/v1/activity/steps/daily",
+            headers={**bearer, "Idempotency-Key": str(uuid7())},
+            json={
+                "activity_date": (today - timedelta(days=days_ago)).isoformat(),
+                "timezone_offset_minutes": 180,
+                "raw_sensor_steps": 1_000,
+            },
+        )
+        assert synced.status_code == 200, synced.text
+        if days_ago == 3:
+            expired = oauth_client.post(FREEZE_URL, headers=mutation)
+            assert expired.status_code == 400
+            assert expired.json()["error_code"] == "STREAK_FREEZE_NOT_NEEDED"
     activated = oauth_client.post(FREEZE_URL, headers=mutation)
     assert activated.status_code == 200, activated.text
     assert activated.json()["streak_freeze_count"] == 1
-    assert oauth_client.post(FREEZE_URL, headers=mutation).json()["error_code"] == (
-        "STREAK_FREEZE_NOT_NEEDED"
-    )
+    second = oauth_client.post(FREEZE_URL, headers={**bearer, "Idempotency-Key": str(uuid7())})
+    assert second.json()["error_code"] == "STREAK_FREEZE_NOT_NEEDED"
     assert oauth_client.get("/api/v1/users/me", headers=bearer).json()["streak_freeze_count"] == 1
 
 
@@ -880,6 +898,11 @@ def test_google_lab_requires_phone_and_account_erasure_deletes_session(
     assert oauth_client.get("/api/v1/badges", headers=headers).json()["error_code"] == (
         "GOOGLE_FORMAL_PHONE_REQUIRED"
     )
+    blocked = oauth_client.patch(
+        "/api/v1/users/me", headers=headers, json={"display_name": "Changed after phone"}
+    )
+    assert blocked.status_code == 403
+    assert blocked.json()["error_code"] == "GOOGLE_FORMAL_PHONE_REQUIRED"
     bad = oauth_client.post(
         "/api/v1/auth/google-phone", headers=headers, json={"formal_phone_e164": "123"}
     )
@@ -890,6 +913,13 @@ def test_google_lab_requires_phone_and_account_erasure_deletes_session(
     assert phone.status_code == 200, phone.text
     assert phone.json()["requires_formal_phone"] is False
     assert oauth_client.get("/api/v1/badges", headers=headers).status_code == 200
+    updated = oauth_client.patch(
+        "/api/v1/users/me",
+        headers={**headers, "Idempotency-Key": str(uuid7())},
+        json={"display_name": "Changed after phone"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["display_name"] == "Changed after phone"
     _fund_shop_user(session["user"]["id"], 100)
     bad_delete = oauth_client.request(
         "DELETE",
@@ -1016,6 +1046,11 @@ def test_recycling_point_report_updates_trust_and_rewards_once(oauth_client: Tes
         assert before.status_code == 200, before.text
         original = next(point for point in before.json()["points"] if point["id"] == point_id)
         assert original["status"] == "unverified"
+        active_only = {**bbox, "include_unverified": "false"}
+        for zoom in (11, 14):
+            empty = oauth_client.get(root, headers=bearer, params={**active_only, "zoom": zoom})
+            assert empty.status_code == 200, empty.text
+            assert empty.json()["points"] == []
         submitted = oauth_client.post(f"{root}/{point_id}/reports", headers=report_key, json=report)
         assert submitted.status_code == 201, submitted.text
         data = submitted.json()
@@ -1027,7 +1062,7 @@ def test_recycling_point_report_updates_trust_and_rewards_once(oauth_client: Tes
         replay_ledger = oauth_client.get(LEDGER_URL, headers=bearer).json()
         assert (replay_ledger["points_balance"], replay_ledger["total_count"]) == (15, 1)
         for zoom in (11, 14):
-            view = oauth_client.get(root, headers=bearer, params={**bbox, "zoom": zoom})
+            view = oauth_client.get(root, headers=bearer, params={**active_only, "zoom": zoom})
             assert view.status_code == 200, view.text
             payload = WastePointsBboxResponse.model_validate_json(view.content)
             assert payload.total_returned == len(payload.points)
@@ -1099,7 +1134,10 @@ def test_consent_audit_uses_peer_and_ignores_untrusted_forwarding(oauth_client: 
     asyncio.run(check())
 
 
-def test_daily_step_ceiling_records_reason_without_reward(oauth_client: TestClient) -> None:
+@pytest.mark.parametrize("steps", [100_001, 150_001, 2_147_483_648])
+def test_daily_step_ceiling_records_reason_without_reward(
+    oauth_client: TestClient, steps: int
+) -> None:
     session = exchange(oauth_client)
     headers = {
         "Authorization": f"Bearer {session['access_token']}",
@@ -1109,7 +1147,7 @@ def test_daily_step_ceiling_records_reason_without_reward(oauth_client: TestClie
     response = oauth_client.put(
         "/api/v1/activity/steps/daily",
         headers=headers,
-        json={"activity_date": today, "timezone_offset_minutes": 180, "raw_sensor_steps": 100001},
+        json={"activity_date": today, "timezone_offset_minutes": 180, "raw_sensor_steps": steps},
     )
     assert response.status_code == 422
     assert response.json()["error_code"] == "ANTIFRAUD_DAILY_STEP_CAP_EXCEEDED"
@@ -1166,17 +1204,22 @@ def test_step_mutation_rechecks_state_after_waiting_for_user_lock(
 
                     async def submit() -> None:
                         expected = {
-                            "logout": "AUTH_TOKEN_INVALID", "consent": "FZ152_CONSENT_REVOKED"
+                            "logout": "AUTH_TOKEN_INVALID",
+                            "consent": "FZ152_CONSENT_REVOKED",
                         }[change]
                         with pytest.raises(CatalogException, match=expected):
                             await sync_steps(worker, user_id, uuid7(), body, session=access)
 
                     task = group.create_task(submit())
                     async with asyncio.timeout(5):
-                        while await observer.fetchval(
-                            "SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1",
-                            worker.get_server_pid(),
-                        ) != "Lock":
+                        # Only PostgreSQL can tell us when the worker is waiting on the lock.
+                        while (  # noqa: ASYNC110
+                            await observer.fetchval(
+                                "SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1",
+                                worker.get_server_pid(),
+                            )
+                            != "Lock"
+                        ):
                             await asyncio.sleep(0.01)
                     if change == "logout":
                         await blocker.execute(
@@ -1189,9 +1232,12 @@ def test_step_mutation_rechecks_state_after_waiting_for_user_lock(
                             user_id,
                         )
                 await task
-                assert await observer.fetchval(
-                    "SELECT count(*) FROM daily_step_summaries WHERE user_id = $1", user_id
-                ) == 0
+                assert (
+                    await observer.fetchval(
+                        "SELECT count(*) FROM daily_step_summaries WHERE user_id = $1", user_id
+                    )
+                    == 0
+                )
             finally:
                 await observer.close()
                 await worker.close()
@@ -1213,7 +1259,8 @@ def test_profile_uses_local_date_at_midnight(oauth_client: TestClient) -> None:
                 now = await connection.fetchval("SELECT now()")
                 moscow_date = now.astimezone(MOSCOW_OFFSET).date()
                 offset = next(
-                    minutes for minutes in (-720, 840)
+                    minutes
+                    for minutes in (-720, 840)
                     if (now + timedelta(minutes=minutes)).date() != moscow_date
                 )
                 local_date = (now + timedelta(minutes=offset)).date()
@@ -1221,12 +1268,17 @@ def test_profile_uses_local_date_at_midnight(oauth_client: TestClient) -> None:
                 await connection.execute(
                     """
                     INSERT INTO daily_step_summaries (
-                        user_id, activity_date, timezone_offset_minutes, auto_default_co2_saved_grams
+                        user_id, activity_date, timezone_offset_minutes,
+                        auto_default_co2_saved_grams
                     )
-                    SELECT $1, $2, $4, daily_co2_goal_grams FROM users WHERE id = $1
-                    UNION ALL SELECT $1, $3, $4, 0
+                    SELECT $1, $2::date, $4::smallint, daily_co2_goal_grams
+                    FROM users WHERE id = $1
+                    UNION ALL SELECT $1, $3::date, $4, 0
                     """,
-                    user_id, local_date, moscow_date, offset,
+                    user_id,
+                    local_date,
+                    moscow_date,
+                    offset,
                 )
                 profile = await load_profile(connection, user_id)
                 assert profile.mascot.mood == "thriving"
@@ -1234,6 +1286,18 @@ def test_profile_uses_local_date_at_midnight(oauth_client: TestClient) -> None:
             await connection.close()
 
     asyncio.run(check())
+
+
+def test_invalid_utf8_body_returns_catalog_validation_error(oauth_client: TestClient) -> None:
+    response = oauth_client.put(
+        "/api/v1/activity/steps/daily",
+        headers={"Content-Type": "application/json", "Idempotency-Key": str(uuid7())},
+        content=b'{"activity_date":"\xff"}',
+    )
+    assert response.status_code == 422
+    payload = response.json()
+    assert payload["error_code"] == "VALIDATION_ERROR"
+    assert payload["details"] == [{"field": "body", "issue": "JSON body must be encoded as UTF-8"}]
 
 
 def test_concurrent_retries_with_same_key_do_not_duplicate_steps_or_gps(
@@ -1258,22 +1322,20 @@ def test_concurrent_retries_with_same_key_do_not_duplicate_steps_or_gps(
     moment = datetime.now(MOSCOW_OFFSET)
     today = moment.date().isoformat()
     step_headers = {**bearer, "Idempotency-Key": str(uuid7())}
-    step_payload = {
-        "activity_date": today, "timezone_offset_minutes": 180, "raw_sensor_steps": 750
-    }
+    step_payload = {"activity_date": today, "timezone_offset_minutes": 180, "raw_sensor_steps": 750}
     with ThreadPoolExecutor(max_workers=2) as executor:
         calls = [
             executor.submit(
-                oauth_client.put, "/api/v1/activity/steps/daily",
-                headers=step_headers, json=step_payload,
+                oauth_client.put,
+                "/api/v1/activity/steps/daily",
+                headers=step_headers,
+                json=step_payload,
             )
             for _ in range(2)
         ]
         steps = [call.result(timeout=10) for call in calls]
     assert {reply.status_code for reply in steps} <= {200, 409}
-    assert sum(
-        reply.json()["points_delta_applied"] for reply in steps if reply.is_success
-    ) == 7
+    assert sum(reply.json()["points_delta_applied"] for reply in steps if reply.is_success) == 7
     for reply in steps:
         if reply.status_code == 409:
             assert reply.json()["error_code"] == "IDEMPOTENCY_IN_FLIGHT"
@@ -1283,16 +1345,23 @@ def test_concurrent_retries_with_same_key_do_not_duplicate_steps_or_gps(
         "activity_date": today,
         "points": [
             {
-                "seq_no": 0, "recorded_at": moment.isoformat(),
-                "lat": 55.7, "lon": 37.6, "accuracy_m": 5, "speed_mps": 0, "cumulative_steps": 0,
+                "seq_no": 0,
+                "recorded_at": moment.isoformat(),
+                "lat": 55.7,
+                "lon": 37.6,
+                "accuracy_m": 5,
+                "speed_mps": 0,
+                "cumulative_steps": 0,
             },
         ],
     }
     with ThreadPoolExecutor(max_workers=2) as executor:
         calls = [
             executor.submit(
-                oauth_client.post, "/api/v1/activity/tracks/points:batch",
-                headers=gps_headers, json=gps_payload,
+                oauth_client.post,
+                "/api/v1/activity/tracks/points:batch",
+                headers=gps_headers,
+                json=gps_payload,
             )
             for _ in range(2)
         ]

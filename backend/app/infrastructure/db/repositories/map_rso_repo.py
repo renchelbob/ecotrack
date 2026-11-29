@@ -23,15 +23,19 @@ _bbox_cache: OrderedDict[BboxKey, tuple[str, bytes]] = OrderedDict()
 
 
 BBOX_POINTS_SQL = """
-SELECT id, title, address_text, accepted_fractions, ST_Y(geom) AS lat,
-       ST_X(geom) AS lon, status, trust_score, confirmations_count, issues_count,
-       ROW(current_database(), pg_postmaster_start_time(), pg_current_snapshot())::text
-           AS view_version
-FROM waste_points WHERE geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
+SELECT p.*, ROW(current_database(), pg_postmaster_start_time(), pg_current_snapshot())::text
+              AS view_version
+FROM (VALUES (1)) AS snapshot_anchor(dummy)
+LEFT JOIN LATERAL (
+    SELECT id, title, address_text, accepted_fractions, ST_Y(geom) AS lat,
+           ST_X(geom) AS lon, status, trust_score, confirmations_count, issues_count
+    FROM waste_points WHERE geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
     AND (status = 'active' OR ($5::boolean AND status = 'unverified'))
     AND trust_score >= $6
     AND ($7::waste_fraction_code[] IS NULL OR accepted_fractions && $7)
-ORDER BY trust_score DESC, confirmations_count DESC, id LIMIT 500
+    ORDER BY trust_score DESC, confirmations_count DESC, id LIMIT 500
+) p ON true
+ORDER BY p.trust_score DESC, p.confirmations_count DESC, p.id
 """
 
 BBOX_CLUSTERS_SQL = """
@@ -56,7 +60,9 @@ SELECT p.id, CASE WHEN g.cluster_size > 1
        g.confirmations_count, g.issues_count,
        ROW(current_database(), pg_postmaster_start_time(), pg_current_snapshot())::text
            AS view_version
-FROM grouped g JOIN waste_points p ON p.id = g.representative
+FROM (VALUES (1)) AS snapshot_anchor(dummy)
+LEFT JOIN grouped g ON true
+LEFT JOIN waste_points p ON p.id = g.representative
 ORDER BY g.cluster_size DESC, p.id
 """
 
@@ -108,6 +114,7 @@ async def bbox_points(
             {field: row[field] for field in WastePointMapItem.model_fields}
         )
         for row in rows
+        if row["id"] is not None
     ]
     payload = (
         WastePointsBboxResponse(
@@ -116,12 +123,12 @@ async def bbox_points(
         .model_dump_json()
         .encode()
     )
-    if rows:
-        # A commit may have occurred between the account check and the spatial query.
-        _bbox_cache[key] = (rows[0]["view_version"], payload)
-        _bbox_cache.move_to_end(key)
-        if len(_bbox_cache) > BBOX_CACHE_LIMIT:
-            _bbox_cache.popitem(last=False)
+    # The query returns its own snapshot even when the bounding box is empty.
+    # A commit may have occurred since the account check.
+    _bbox_cache[key] = (rows[0]["view_version"], payload)
+    _bbox_cache.move_to_end(key)
+    if len(_bbox_cache) > BBOX_CACHE_LIMIT:
+        _bbox_cache.popitem(last=False)
     return payload
 
 

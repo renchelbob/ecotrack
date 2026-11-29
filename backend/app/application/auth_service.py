@@ -91,8 +91,11 @@ async def _issue_session(
     if google and not settings.academic_lab_allow_google_oauth:
         raise CatalogException("OAUTH_PROVIDER_UNAVAILABLE")
     refresh = secrets.token_urlsafe(32)
+    refresh_hash = token_hash(refresh)
     now = datetime.now(UTC)
     expires = now + timedelta(days=settings.jwt_refresh_token_ttl_days)
+    # The user-agent and other request values are bound parameters.
+    # nosemgrep: python.lang.security.audit.sqli.asyncpg-sqli.asyncpg-sqli
     session_id: UUID = await connection.fetchval(
         """
         INSERT INTO auth_refresh_sessions (
@@ -100,7 +103,7 @@ async def _issue_session(
         ) VALUES ($1, $2, $3, $4, $5::inet, $6) RETURNING id
         """,
         user_id,
-        token_hash(refresh),
+        refresh_hash,
         fingerprint,
         expires,
         peer,
@@ -125,9 +128,9 @@ async def _issue_session(
         expires_in_seconds=ttl,
         is_foreign_provider_lab_mode=google,
         lab_mode_warning_banner=(
-            "Внимание. Регистрация и вход через иностранный провайдер Google OAuth "
-            "не соответствуют требованиям 406-ФЗ РФ. Этот способ входа включён "
-            "исключительно для академического тестирования."
+            "Внимание: регистрация и вход через иностранный провайдер (Google OAuth) "
+            "не соответствуют требованиям 406-ФЗ РФ. Данный способ входа включён "
+            "исключительно для академического / лабораторного тестирования."
             if google
             else None
         ),
@@ -144,10 +147,13 @@ async def sign_in(
     peer: IPv4Address | IPv6Address | None = None,
     user_agent: str | None = None,
 ) -> AuthSessionResponse:
+    identity_lock = f"oauth:{body.provider}:{identity.subject}"
     async with connection.transaction():
+        # The generated lock name is bound to $1.
+        # nosemgrep: python.lang.security.audit.sqli.asyncpg-sqli.asyncpg-sqli
         await connection.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-            f"oauth:{body.provider}:{identity.subject}",
+            identity_lock,
         )
         user_id: UUID | None = await connection.fetchval(
             """

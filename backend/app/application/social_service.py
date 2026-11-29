@@ -1,4 +1,3 @@
-from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 import asyncpg
@@ -13,8 +12,6 @@ from app.api.v1.social_models import (
 )
 from app.application.activity_service import assert_activity_access
 from app.infrastructure.db.repositories import badge_repo, social_repo, user_repo
-
-MOSCOW_OFFSET = timezone(timedelta(hours=3))
 
 
 async def require_active_account(connection: asyncpg.Connection, user_id: UUID) -> None:
@@ -62,8 +59,11 @@ async def list_accessories(
 
 
 async def equip_accessory(
-    connection: asyncpg.Connection, user_id: UUID, code: str | None,
-    *, session_id: UUID | None = None,
+    connection: asyncpg.Connection,
+    user_id: UUID,
+    code: str | None,
+    *,
+    session_id: UUID | None = None,
 ) -> UserProfileResponse:
     async with connection.transaction():
         await user_repo.lock_user(connection, user_id, session_id=session_id)
@@ -98,6 +98,6 @@ async def current_forest(
 ) -> SharedForestChallengeResponse:
     async with connection.transaction():
         await require_active_account(connection, user_id)
-        today = datetime.now(MOSCOW_OFFSET).date()
+        today = await user_repo.local_today(connection, user_id)
         challenge_id = await social_repo.ensure_forest_week(connection, today)
         return await social_repo.load_forest(connection, challenge_id, user_id)

@@ -144,7 +144,6 @@ async def sync_steps(
     *,
     session: AccessSession | None = None,
 ) -> DailyActivitySummaryResponse:
-    snapshot = await _steps_snapshot(connection, user_id, key, body, session)
     now = datetime.now(UTC)
     if body.activity_date > (now + timedelta(minutes=body.timezone_offset_minutes)).date():
         raise CatalogException("ACTIVITY_DATE_IN_FUTURE")
@@ -153,6 +152,7 @@ async def sync_steps(
             user = await _activity_user(connection, user_id, session)
             await _record_step_cap_rejection(connection, user, body)
         raise CatalogException("ANTIFRAUD_DAILY_STEP_CAP_EXCEEDED")
+    snapshot = await _steps_snapshot(connection, user_id, key, body, session)
     if snapshot["id"] is not None:
         assert_activity_access(snapshot, from_sensor=True)
         return to_activity_summary(snapshot, balance=snapshot["points_balance"])
@@ -217,7 +217,10 @@ async def _save_steps(
     auto_grams = automatic_emissions(estimate)
     total = allocated_grams + auto_grams
     reward = calculate_step_reward_delta(validated, previous_points)
+    points_awarded = previous_points + reward
     co2_delta = total - previous_co2
+    # The query is a SQL literal and all eight values are bound parameters.
+    # nosemgrep: python.lang.security.audit.sqli.asyncpg-sqli.asyncpg-sqli
     summary = await connection.fetchrow(
         """
         INSERT INTO daily_step_summaries (
@@ -241,7 +244,7 @@ async def _save_steps(
         validated,
         stride,
         auto_grams,
-        previous_points + reward,
+        points_awarded,
     )
     assert summary is not None  # noqa: S101 — INSERT ... RETURNING always returns one row.
     if reward:

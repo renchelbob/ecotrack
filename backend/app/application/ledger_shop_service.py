@@ -1,5 +1,5 @@
 from collections import Counter
-from datetime import UTC, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from secrets import token_hex
 from uuid import UUID
 
@@ -9,7 +9,6 @@ from app.api.errors import CatalogException
 from app.api.v1.auth_models import UserProfileResponse
 from app.api.v1.ledger_shop_models import CartLineInput, ShopOrderDetail, ShopOrderListResponse
 from app.application.activity_service import assert_activity_access
-from app.application.social_service import MOSCOW_OFFSET
 from app.infrastructure.db.idempotency import claim_in_flight_key
 from app.infrastructure.db.repositories import badge_repo, ledger_shop_repo, social_repo, user_repo
 from app.infrastructure.db.transactions import retry_deadlock
@@ -155,7 +154,7 @@ async def _fulfill_virtual_items(
     freezes: int,
     accessories: set[str],
     donation_grams: int,
-    purchased_at: datetime,
+    local_day: date,
 ) -> None:
     if freezes:
         await connection.execute(
@@ -172,9 +171,7 @@ async def _fulfill_virtual_items(
             [(user_id, code) for code in sorted(accessories)],
         )
     if donation_grams:
-        await social_repo.update_forest(
-            connection, user_id, purchased_at.astimezone(MOSCOW_OFFSET).date(), grams=donation_grams
-        )
+        await social_repo.update_forest(connection, user_id, local_day, grams=donation_grams)
         await badge_repo.award_badges(connection, user_id)
 
 
@@ -226,7 +223,7 @@ async def _checkout(
         count_by_type["virtual_streak_freeze"],
         accessories,
         donation,
-        purchased_at,
+        local_day,
     )
     order_lines = (await ledger_shop_repo.load_order_lines(connection, [order["id"]]))[order["id"]]
     balance = await user_repo.load_points_balance(connection, user_id)
@@ -246,6 +243,7 @@ async def checkout(
         return await _checkout(connection, user_id, key, cart, session_id=session_id)
 
 
+@retry_deadlock
 async def activate_freeze(
     connection: asyncpg.Connection,
     user_id: UUID,
@@ -263,7 +261,7 @@ async def activate_freeze(
         local_now = datetime.now(UTC) + timedelta(minutes=user["timezone_offset"])
         yesterday = local_now.date() - timedelta(days=1)
         last_active = user["last_active_local_date"]
-        if last_active is not None and last_active >= yesterday:
+        if last_active != yesterday - timedelta(days=1) or user["current_streak_days"] <= 0:
             raise CatalogException("STREAK_FREEZE_NOT_NEEDED")
         await connection.execute(
             """

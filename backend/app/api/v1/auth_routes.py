@@ -27,7 +27,10 @@ router = APIRouter(prefix=f"{API_PREFIX}/auth", tags=["Auth & 152-FZ"])
     responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 422, 503)},
 )
 async def exchange_oauth(
-    body: OAuthExchangeRequest, _key: MutationKey, settings: AppSettings, connection: Db,
+    body: OAuthExchangeRequest,
+    _key: MutationKey,
+    settings: AppSettings,
+    connection: Db,
     request: Request,
 ) -> AuthSessionResponse:
     if not body.consent_scope.personal_data_152fz:

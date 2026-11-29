@@ -10,6 +10,10 @@ from app.api.v1.social_models import SharedForestChallengeResponse
 async def ensure_forest_week(connection: asyncpg.Connection, day: date) -> UUID:
     iso = day.isocalendar()
     week_start = day - timedelta(days=day.weekday())
+    week_end = week_start + timedelta(days=6)
+    title = f"Общий лес недели #{iso.week}"
+    # The generated title and dates are bound parameters.
+    # nosemgrep: python.lang.security.audit.sqli.asyncpg-sqli.asyncpg-sqli
     await connection.execute(
         """
         INSERT INTO shared_forest_challenges (
@@ -20,8 +24,8 @@ async def ensure_forest_week(connection: asyncpg.Connection, day: date) -> UUID:
         iso.year,
         iso.week,
         week_start,
-        week_start + timedelta(days=6),
-        f"Общий лес недели #{iso.week}",
+        week_end,
+        title,
     )
     challenge_id = await connection.fetchval(
         "SELECT id FROM shared_forest_challenges WHERE iso_year = $1 AND iso_week = $2",

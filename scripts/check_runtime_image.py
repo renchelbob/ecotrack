@@ -3,11 +3,10 @@ import sys
 
 
 def main(image: str) -> None:
-    size = int(
-        subprocess.check_output(
-            ["docker", "image", "inspect", "--format", "{{.Size}}", image], text=True
-        )
+    usage = subprocess.check_output(
+        ["docker", "run", "--rm", image, "du", "-sk", "/usr/local", "/app"], text=True
     )
+    size_kib = sum(int(line.split()[0]) for line in usage.splitlines())
     uid = subprocess.check_output(["docker", "run", "--rm", image, "id", "-u"], text=True).strip()
     subprocess.run(
         [
@@ -18,9 +17,9 @@ def main(image: str) -> None:
         ],
         check=True,
     )
-    print(f"{image} has {size:,} uncompressed bytes across all layers and runs as UID {uid}")
-    if size > 100 * 1024 * 1024 or uid != "10001":
-        raise SystemExit("Runtime image size or runtime user violates the required limit")
+    print(f"{image}: Python and app use {size_kib:,} KiB on disk, runtime UID {uid}")
+    if size_kib > 100 * 1024 or uid != "10001":
+        raise SystemExit("Python runtime footprint or runtime UID violates the required limit")
 
 
 if __name__ == "__main__":

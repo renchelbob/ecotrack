@@ -6,12 +6,13 @@ from pydantic import AwareDatetime, Field
 
 from app.api.v1.activity_models import DailyActivitySummaryResponse
 from app.api.v1.auth_models import ContractModel
-from app.domain.motion_classifier import MotionClass
+from app.domain.models import TrackPointMotionClass
+
+PG_INT_MAX = 2_147_483_647
 
 TransportModeCode = Literal[
     "bus", "metro", "tram", "personal_car", "car_compact", "car_sedan", "car_suv", "car_ev"
 ]
-PG_INT_MAX = 2_147_483_647
 
 
 class GpsTrackPointInput(ContractModel):
@@ -40,7 +41,7 @@ class GpsTrackPointsBatchResponse(ContractModel):
 class GpsTrackPointClassified(GpsTrackPointInput):
     delta_steps: int
     delta_distance_m: float
-    motion_class: MotionClass
+    motion_class: TrackPointMotionClass
 
 
 class LatLonPair(ContractModel):

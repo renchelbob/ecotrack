@@ -165,7 +165,10 @@ async def _reload_summary(
         raise CatalogException("INTERNAL_SERVER_ERROR")
     remaining = max(Decimal(0), summary["total_step_distance_m"] - totals["allocated_m"])
     grams = automatic_emissions(remaining)
-    if totals["allocated_m"] > 99_999_999.99 or totals["allocated_grams"] + grams > 2_147_483_647:
+    if (
+        totals["allocated_m"] > Decimal("99999999.99")
+        or totals["allocated_grams"] + grams > 2_147_483_647
+    ):
         raise CatalogException("TRACK_POINT_INVALID_GEOMETRY")
     updated = await connection.fetchrow(
         """

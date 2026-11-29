@@ -22,9 +22,7 @@ HEAD = "0003_backfill_forest_progress"
 
 
 @pytest.mark.parametrize("setup", ["empty", "legacy12", "legacy13", "drift", "seed_drift"])
-async def test_initial_upgrade_and_restart(
-    setup: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_initial_upgrade_and_restart(setup: str, monkeypatch: pytest.MonkeyPatch) -> None:
     source_dsn = os.environ["TEST_DATABASE_URL"]
     name = f"ecotrack_migration_{uuid4().hex}"
     target_dsn = make_url(source_dsn).set(database=name).render_as_string(hide_password=False)
@@ -41,8 +39,15 @@ async def test_initial_upgrade_and_restart(
 
 async def _upgrade(env: dict[str, str]) -> tuple[int, str]:
     process = await asyncio.create_subprocess_exec(
-        sys.executable, "-m", "alembic", "upgrade", "head",
-        cwd=BACKEND, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        sys.executable,
+        "-m",
+        "alembic",
+        "upgrade",
+        "head",
+        cwd=BACKEND,
+        env=env,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
     )
     try:
         output, _ = await asyncio.wait_for(process.communicate(), timeout=45)
@@ -98,9 +103,12 @@ async def _exercise_upgrade(setup: str, dsn: str, monkeypatch: pytest.MonkeyPatc
         if setup in failures:
             assert status != 0 and failures[setup] in output
             assert await connection.fetchval("SELECT to_regclass('alembic_version')") is None
-            assert await connection.fetchval(
-                "SELECT points_balance FROM users WHERE friend_code = 'ECO-TEST-0001'"
-            ) == 42
+            assert (
+                await connection.fetchval(
+                    "SELECT points_balance FROM users WHERE friend_code = 'ECO-TEST-0001'"
+                )
+                == 42
+            )
             return
         assert status == 0, output
         assert await connection.fetchval("SELECT version_num FROM alembic_version") == HEAD
@@ -108,14 +116,21 @@ async def _exercise_upgrade(setup: str, dsn: str, monkeypatch: pytest.MonkeyPatc
         assert status == 0, output
         await _assert_no_reference_schema(connection)
         assert await connection.fetchval("SELECT version_num FROM alembic_version") == HEAD
-        assert await connection.fetchval(
-            "SELECT character_maximum_length FROM information_schema.columns "
-            "WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'friend_code'"
-        ) == 13
+        assert (
+            await connection.fetchval(
+                "SELECT character_maximum_length FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'users' "
+                "AND column_name = 'friend_code'"
+            )
+            == 13
+        )
         if setup != "empty":
-            assert await connection.fetchval(
-                "SELECT stock_quantity FROM shop_items WHERE sku = 'DEMO-ECODOM-200'"
-            ) == 17
+            assert (
+                await connection.fetchval(
+                    "SELECT stock_quantity FROM shop_items WHERE sku = 'DEMO-ECODOM-200'"
+                )
+                == 17
+            )
         if setup == "legacy13":
             user = await connection.fetchrow(
                 "SELECT id, display_name, points_balance FROM users "
@@ -123,9 +138,12 @@ async def _exercise_upgrade(setup: str, dsn: str, monkeypatch: pytest.MonkeyPatc
             )
             assert user is not None
             assert (user["display_name"], user["points_balance"]) == ("Migrated", 42)
-            assert await connection.fetchval(
-                "SELECT sum(points_delta) FROM point_ledger WHERE user_id = $1", user["id"]
-            ) == 42
+            assert (
+                await connection.fetchval(
+                    "SELECT sum(points_delta) FROM point_ledger WHERE user_id = $1", user["id"]
+                )
+                == 42
+            )
     finally:
         await connection.close()
     monkeypatch.setenv("DATABASE_URL", dsn)
@@ -163,8 +181,14 @@ async def test_snapshot_before_erasure_does_not_resurrect_account(tmp_path: Path
         try:
             user_id = await _seed_erasure_fixture(source)
             await _run_pg_tool(
-                pg_dump, dsn, source_name, "--format=custom", "--no-owner", "--no-acl",
-                "--file", str(archive),
+                pg_dump,
+                dsn,
+                source_name,
+                "--format=custom",
+                "--no-owner",
+                "--no-acl",
+                "--file",
+                str(archive),
             )
             settings = Settings.model_validate(
                 {"database_url": source_dsn, "fz152_deletion_hmac_secret": secret}
@@ -172,38 +196,64 @@ async def test_snapshot_before_erasure_does_not_resurrect_account(tmp_path: Path
             receipt = await erase_account(source, settings, user_id, "archive reconciliation test")
 
             await _run_pg_tool(
-                pg_restore, dsn, restored_name, "--single-transaction", "--exit-on-error",
-                "--no-owner", "--no-acl", str(archive),
+                pg_restore,
+                dsn,
+                restored_name,
+                "--single-transaction",
+                "--exit-on-error",
+                "--no-owner",
+                "--no-acl",
+                str(archive),
             )
             target = await asyncpg.connect(dsn, database=restored_name)
             try:
-                assert await target.fetchval(
-                    "SELECT points_balance FROM users WHERE id = $1", user_id
-                ) == 42
-                assert await target.fetchval(
-                    "SELECT sum(points_delta) FROM point_ledger WHERE user_id = $1", user_id
-                ) == 42
-                assert await target.fetchval(
-                    "SELECT count(*) FROM daily_step_summaries WHERE user_id = $1", user_id
-                ) == 1
+                assert (
+                    await target.fetchval("SELECT points_balance FROM users WHERE id = $1", user_id)
+                    == 42
+                )
+                assert (
+                    await target.fetchval(
+                        "SELECT sum(points_delta) FROM point_ledger WHERE user_id = $1", user_id
+                    )
+                    == 42
+                )
+                assert (
+                    await target.fetchval(
+                        "SELECT count(*) FROM daily_step_summaries WHERE user_id = $1", user_id
+                    )
+                    == 1
+                )
                 assert await reconcile(source, target, secret.encode()) == 1
                 assert await reconcile(source, target, secret.encode()) == 0
-                assert await target.fetchval(
-                    "SELECT count(*) FROM users WHERE id = $1", user_id
-                ) == 0
-                assert await target.fetchval(
-                    "SELECT count(*) FROM daily_step_summaries WHERE user_id = $1", user_id
-                ) == 0
-                assert await target.fetchval(
-                    "SELECT count(*) FROM point_ledger WHERE user_id = $1", user_id
-                ) == 0
-                assert await target.fetchval(
-                    "SELECT verification_signature FROM fz152_account_deletion_log WHERE id = $1",
-                    receipt.receipt_id,
-                ) == receipt.verification_signature
-                assert await target.fetchval(
-                    "SELECT count(*) FROM users WHERE friend_code = 'ECO-TEST-0003'"
-                ) == 1
+                assert (
+                    await target.fetchval("SELECT count(*) FROM users WHERE id = $1", user_id) == 0
+                )
+                assert (
+                    await target.fetchval(
+                        "SELECT count(*) FROM daily_step_summaries WHERE user_id = $1", user_id
+                    )
+                    == 0
+                )
+                assert (
+                    await target.fetchval(
+                        "SELECT count(*) FROM point_ledger WHERE user_id = $1", user_id
+                    )
+                    == 0
+                )
+                assert (
+                    await target.fetchval(
+                        "SELECT verification_signature FROM fz152_account_deletion_log "
+                        "WHERE id = $1",
+                        receipt.receipt_id,
+                    )
+                    == receipt.verification_signature
+                )
+                assert (
+                    await target.fetchval(
+                        "SELECT count(*) FROM users WHERE friend_code = 'ECO-TEST-0003'"
+                    )
+                    == 1
+                )
             finally:
                 await target.close()
         finally:
@@ -230,7 +280,8 @@ async def _seed_erasure_fixture(connection: asyncpg.Connection) -> UUID:
     )
     await connection.execute(
         """
-        INSERT INTO point_ledger (user_id, idempotency_key, operation_type, points_delta, description)
+        INSERT INTO point_ledger
+            (user_id, idempotency_key, operation_type, points_delta, description)
         VALUES ($1, uuid_generate_v7(), 'daily_steps_reward', 42, 'Erasure snapshot test')
         """,
         user_id,

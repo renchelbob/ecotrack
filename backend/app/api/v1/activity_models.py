@@ -10,7 +10,8 @@ from app.api.v1.auth_models import ContractModel
 class SyncDailyStepsRequest(ContractModel):
     activity_date: date
     timezone_offset_minutes: int = Field(ge=-720, le=840, strict=True)
-    raw_sensor_steps: int = Field(ge=0, le=150000, strict=True)
+    # The service rejects and audits counts above the daily cap before querying integer columns.
+    raw_sensor_steps: int = Field(ge=0, strict=True, json_schema_extra={"maximum": 150_000})
     stride_length_cm: int | None = Field(default=None, ge=40, le=120, strict=True)
 
     @field_validator("stride_length_cm")

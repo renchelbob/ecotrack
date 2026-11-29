@@ -19,7 +19,7 @@ SHOP_BANNER = "Все партнёры и купоны в магазине яв�
 async def load_shop_user(connection: asyncpg.Connection, user_id: UUID) -> asyncpg.Record:
     row = await connection.fetchrow(
         """
-        SELECT id, points_balance, lifetime_points_earned, streak_freeze_count,
+        SELECT id, points_balance, lifetime_points_earned, streak_freeze_count, current_streak_days,
                last_active_local_date, is_152fz_consent_active, requires_formal_phone,
                COALESCE((
                    SELECT timezone_offset_minutes FROM daily_step_summaries

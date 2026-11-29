@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from functools import lru_cache
 from ipaddress import IPv4Address, IPv6Address, ip_address
 from time import time
@@ -56,17 +57,17 @@ def _validate_mutation_key(key: UUID) -> UUID:
     return key
 
 
-MutationKey = Annotated[UUID, Header(alias="Idempotency-Key"), AfterValidator(_validate_mutation_key)]
+MutationKey = Annotated[
+    UUID, Header(alias="Idempotency-Key"), AfterValidator(_validate_mutation_key)
+]
 
 
 def consent_audit_context(request: Request) -> tuple[IPv4Address | IPv6Address | None, str | None]:
     # Uvicorn resolves request.client using its configured trusted proxy list.
     peer = None
     if request.client is not None:
-        try:
+        with suppress(ValueError):
             peer = ip_address(request.client.host)
-        except ValueError:
-            pass
     return peer, request.headers.get("user-agent")
 
 
