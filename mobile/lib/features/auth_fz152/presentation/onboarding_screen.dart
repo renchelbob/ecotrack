@@ -112,7 +112,7 @@ final class _OnboardingScreenState() extends State<OnboardingScreen> {
         provider,
         ConsentScopeObject(
           personalData152fz: _fz152ConsentAccepted,
-          healthStepsSensor: true,
+          healthStepsSensor: _stepsPermissionGranted,
           backgroundGeolocation: _gpsTrackingConsent,
         ),
       ),

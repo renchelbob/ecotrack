@@ -74,6 +74,7 @@ final class AuthBloc(
   final AuthRepository _authRepo,
   final ProfileRepository _profileRepo, {
   final Future<void> Function()? onSessionActivated,
+  final Future<void> Function()? onSessionPaused,
   final Future<void> Function()? onSessionCleared,
 }) extends Bloc<AuthEvent, AuthState> {
   this : super(const AuthInitial()) {
@@ -429,10 +430,12 @@ final class AuthBloc(
     String? warningBanner,
   }) async {
     if (!profile.is152fzConsentActive) {
+      await onSessionPaused?.call();
       emit(AuthConsentResolutionRequired(profile, true));
       return;
     }
     if (profile.requiresFormalPhone) {
+      await onSessionPaused?.call();
       emit(
         AuthGooglePhoneRequired(
           profile,

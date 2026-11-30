@@ -572,15 +572,31 @@ final class OutboxDispatcher({
     required String operationType,
     required String activityDate,
   }) async {
+    final isUpsertAllocation = operationType == 'upsert_segment_allocation';
     final candidates = await txn.query(
       tableName,
-      where: 'operation_type = ? AND status = ?',
-      whereArgs: [operationType, statusPending],
+      where: isUpsertAllocation
+          ? 'operation_type IN (?, ?) AND status IN (?, ?)'
+          : 'operation_type = ? AND status = ?',
+      whereArgs: isUpsertAllocation
+          ? const <Object?>[
+              'upsert_segment_allocation',
+              'delete_segment_allocation',
+              statusPending,
+              statusInFlight,
+            ]
+          : <Object?>[operationType, statusPending],
       orderBy: 'outbox_id DESC',
     );
     for (final row in candidates) {
       final item = OutboxItem.fromMap(row);
-      if (item.activityDate == activityDate) {
+      if (item.activityDate != activityDate) {
+        continue;
+      }
+      if (item.operationType == 'delete_segment_allocation') {
+        return null;
+      }
+      if (item.operationType == operationType && item.status == statusPending) {
         return item;
       }
     }

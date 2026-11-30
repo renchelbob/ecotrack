@@ -1,5 +1,6 @@
 import java.io.FileInputStream
 import java.util.Properties
+import org.gradle.api.GradleException
 
 plugins {
     id("com.android.application")
@@ -64,14 +65,30 @@ android {
         }
     }
 
+    val allowDebugReleaseSigning =
+        project.hasProperty("ecotrackAllowDebugSigning")
+
     buildTypes {
         release {
             // Uses env-var or android/key.properties keystore in CI/production;
-            // falls back to debug signing locally when no release keystore exists.
-            signingConfig = if (hasReleaseKeystore) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            // fails fast on release tasks unless ecotrackAllowDebugSigning is explicitly passed.
+            if (hasReleaseKeystore) {
+                signingConfig = signingConfigs.getByName("release")
+            } else if (allowDebugReleaseSigning) {
+                signingConfig = signingConfigs.getByName("debug")
+            }
+        }
+    }
+
+    if (!hasReleaseKeystore && !allowDebugReleaseSigning) {
+        gradle.taskGraph.whenReady {
+            val hasReleaseTask = allTasks.any { task ->
+                task.name.contains("Release", ignoreCase = true)
+            }
+            if (hasReleaseTask) {
+                throw GradleException(
+                    "Release keystore is not configured. Configure ECOTRACK_KEYSTORE_* env vars or android/key.properties, or pass -PecotrackAllowDebugSigning for local testing."
+                )
             }
         }
     }

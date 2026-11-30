@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio_cache_interceptor/dio_cache_interceptor.dart';
-import 'package:ecotrack_mobile/features/map_activity/domain/map_models.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -12,12 +11,14 @@ final class SqliteTileCacheStore({
   final String dbFileName = defaultDbFileName,
   Database? overrideDb,
   final Future<String> Function()? _dbPathResolver,
-}) extends CacheStore implements TileCacheStorage {
+}) extends CacheStore {
   static const String defaultDbFileName = 'ecotrack_tile_cache.db';
   static const String defaultSchemaAssetPath =
       'assets/db/tile_cache_schema.sql';
   static const String tableName = 'tile_cache';
   static const int _schemaVersion = 1;
+  static const int maxCachedTiles = 2500;
+  static const int maxCacheSizeBytes = 64 * 1024 * 1024;
 
   Database? _db = overrideDb;
   Future<Database?>? _openingFuture;
@@ -48,6 +49,12 @@ final class SqliteTileCacheStore({
         version: _schemaVersion,
         onConfigure: _configurePragmas,
         onCreate: (db, _) => _createSchema(db),
+        onOpen: (db) async {
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_tile_cache_response_date '
+            'ON tile_cache (response_date_ms);',
+          );
+        },
       );
       _db = db;
       return db;
@@ -118,8 +125,16 @@ final class SqliteTileCacheStore({
 
   @override
   Future<CacheResponse?> get(String key) async {
-    final record = await getRecord(key);
-    return record != null ? _toCacheResponse(record) : null;
+    final db = await _resolveDatabase();
+    if (db == null) return null;
+    final rows = await db.query(
+      tableName,
+      where: 'cache_key = ?',
+      whereArgs: [key],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return _rowToCacheResponse(rows.first);
   }
 
   @override
@@ -127,23 +142,47 @@ final class SqliteTileCacheStore({
     RegExp pathPattern, {
     Map<String, String?>? queryParams,
   }) async {
-    final records = await getAllRecords();
+    final db = await _resolveDatabase();
+    if (db == null) return const [];
+    final rows = await db.query(tableName);
     final out = <CacheResponse>[];
-    for (final record in records) {
-      if (pathExists(record.url, pathPattern, queryParams: queryParams)) {
-        out.add(_toCacheResponse(record));
+    for (final row in rows) {
+      final response = _rowToCacheResponse(row);
+      if (response != null &&
+          pathExists(response.url, pathPattern, queryParams: queryParams)) {
+        out.add(response);
       }
     }
     return out;
   }
 
   @override
-  Future<void> set(CacheResponse response) =>
-      upsertRecord(_fromCacheResponse(response));
+  Future<void> set(CacheResponse response) async {
+    final db = await _resolveDatabase();
+    if (db == null) return;
+    await db.insert(
+      tableName,
+      _responseToRow(response),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    await _evictIfNeeded(db);
+  }
 
   @override
-  Future<void> delete(String key, {bool staleOnly = false}) =>
-      deleteRecord(key, staleOnly: staleOnly);
+  Future<void> delete(String key, {bool staleOnly = false}) async {
+    final db = await _resolveDatabase();
+    if (db == null) return;
+    if (!staleOnly) {
+      await db.delete(tableName, where: 'cache_key = ?', whereArgs: [key]);
+      return;
+    }
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    await db.delete(
+      tableName,
+      where: 'cache_key = ? AND max_stale_ms IS NOT NULL AND max_stale_ms < ?',
+      whereArgs: [key, nowMs],
+    );
+  }
 
   @override
   Future<void> deleteFromPath(
@@ -163,96 +202,22 @@ final class SqliteTileCacheStore({
         keysToDelete.add(key);
       }
     }
-    await deleteRecords(keysToDelete);
-  }
-
-  @override
-  Future<void> clean({
-    CachePriority priorityOrBelow = CachePriority.high,
-    bool staleOnly = false,
-  }) => cleanRecords(
-    maxPriorityIndex: priorityOrBelow.index,
-    staleOnly: staleOnly,
-  );
-
-  @override
-  Future<void> close() => closeStorage();
-
-  @override
-  Future<TileCacheEntryRecord?> getRecord(String key) async {
-    final db = await _resolveDatabase();
-    if (db == null) return null;
-    final rows = await db.query(
-      tableName,
-      where: 'cache_key = ?',
-      whereArgs: [key],
-      limit: 1,
-    );
-    if (rows.isEmpty) return null;
-    return _recordFromRow(rows.first);
-  }
-
-  @override
-  Future<List<TileCacheEntryRecord>> getAllRecords() async {
-    final db = await _resolveDatabase();
-    if (db == null) return const [];
-    final rows = await db.query(tableName);
-    final out = <TileCacheEntryRecord>[];
-    for (final row in rows) {
-      final record = _recordFromRow(row);
-      if (record != null) {
-        out.add(record);
-      }
-    }
-    return out;
-  }
-
-  @override
-  Future<void> upsertRecord(TileCacheEntryRecord record) async {
-    final db = await _resolveDatabase();
-    if (db == null) return;
-    await db.insert(
-      tableName,
-      _recordToRow(record),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
-  }
-
-  @override
-  Future<void> deleteRecord(String key, {bool staleOnly = false}) async {
-    final db = await _resolveDatabase();
-    if (db == null) return;
-    if (!staleOnly) {
-      await db.delete(tableName, where: 'cache_key = ?', whereArgs: [key]);
-      return;
-    }
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
-    await db.delete(
-      tableName,
-      where: 'cache_key = ? AND max_stale_ms IS NOT NULL AND max_stale_ms < ?',
-      whereArgs: [key, nowMs],
-    );
-  }
-
-  @override
-  Future<void> deleteRecords(List<String> keys) async {
-    if (keys.isEmpty) return;
-    final db = await _resolveDatabase();
-    if (db == null) return;
+    if (keysToDelete.isEmpty) return;
     final batch = db.batch();
-    for (final key in keys) {
+    for (final key in keysToDelete) {
       batch.delete(tableName, where: 'cache_key = ?', whereArgs: [key]);
     }
     await batch.commit(noResult: true);
   }
 
   @override
-  Future<void> cleanRecords({
-    required int maxPriorityIndex,
+  Future<void> clean({
+    CachePriority priorityOrBelow = .high,
     bool staleOnly = false,
   }) async {
     final db = await _resolveDatabase();
     if (db == null) return;
+    final maxPriorityIndex = priorityOrBelow.index;
     if (!staleOnly) {
       await db.delete(
         tableName,
@@ -270,7 +235,7 @@ final class SqliteTileCacheStore({
   }
 
   @override
-  Future<void> closeStorage() async {
+  Future<void> close() async {
     final existing = _db;
     _db = null;
     if (existing != null && existing.isOpen) {
@@ -278,29 +243,87 @@ final class SqliteTileCacheStore({
     }
   }
 
-  static Map<String, Object?> _recordToRow(TileCacheEntryRecord r) =>
+  static Future<void> _evictIfNeeded(Database db) async {
+    final stats = await db.rawQuery(
+      'SELECT COUNT(*) AS cnt, COALESCE(SUM(LENGTH(content)), 0) AS total_bytes '
+      'FROM $tableName',
+    );
+    if (stats.isEmpty) return;
+    final totalCount = (stats.first['cnt'] as num?)?.toInt() ?? 0;
+    var totalBytes = (stats.first['total_bytes'] as num?)?.toInt() ?? 0;
+    if (totalCount <= maxCachedTiles && totalBytes <= maxCacheSizeBytes) {
+      return;
+    }
+
+    if (totalCount > maxCachedTiles) {
+      final excess = totalCount - maxCachedTiles;
+      await db.rawDelete(
+        'DELETE FROM $tableName WHERE cache_key IN '
+        '(SELECT cache_key FROM $tableName '
+        'ORDER BY response_date_ms ASC, cache_key ASC LIMIT ?)',
+        [excess],
+      );
+      final updatedStats = await db.rawQuery(
+        'SELECT COALESCE(SUM(LENGTH(content)), 0) AS total_bytes '
+        'FROM $tableName',
+      );
+      totalBytes = updatedStats.isEmpty
+          ? 0
+          : (updatedStats.first['total_bytes'] as num?)?.toInt() ?? 0;
+    }
+
+    if (totalBytes <= maxCacheSizeBytes) {
+      return;
+    }
+
+    final rows = await db.rawQuery(
+      'SELECT cache_key, COALESCE(LENGTH(content), 0) AS content_bytes '
+      'FROM $tableName ORDER BY response_date_ms ASC, cache_key ASC',
+    );
+    final keysToDelete = <String>[];
+    var remainingBytes = totalBytes;
+    for (final row in rows) {
+      if (remainingBytes <= maxCacheSizeBytes) break;
+      final key = row['cache_key'];
+      final size = (row['content_bytes'] as num?)?.toInt() ?? 0;
+      if (key is String) {
+        keysToDelete.add(key);
+        remainingBytes -= size;
+      }
+    }
+    if (keysToDelete.isEmpty) return;
+    final batch = db.batch();
+    for (final key in keysToDelete) {
+      batch.delete(tableName, where: 'cache_key = ?', whereArgs: [key]);
+    }
+    await batch.commit(noResult: true);
+  }
+
+  static Map<String, Object?> _responseToRow(CacheResponse r) =>
       <String, Object?>{
         'cache_key': r.key,
         'url': r.url,
         'status_code': r.statusCode,
-        'priority': r.priorityIndex,
-        'request_date_ms': r.requestDateMs,
-        'response_date_ms': r.responseDateMs,
-        'date_ms': r.dateMs,
-        'expires_ms': r.expiresMs,
-        'max_stale_ms': r.maxStaleMs,
+        'priority': r.priority.index,
+        'request_date_ms': r.requestDate.millisecondsSinceEpoch,
+        'response_date_ms': r.responseDate.millisecondsSinceEpoch,
+        'date_ms': r.date?.millisecondsSinceEpoch,
+        'expires_ms': r.expires?.millisecondsSinceEpoch,
+        'max_stale_ms': r.maxStale?.millisecondsSinceEpoch,
         'etag': r.eTag,
         'last_modified': r.lastModified,
         'content': _toBlob(r.content),
         'headers': _toBlob(r.headers),
-        'cc_max_age': r.ccMaxAge,
-        'cc_max_stale': r.ccMaxStale,
-        'cc_min_fresh': r.ccMinFresh,
-        'cc_must_revalidate': r.ccMustRevalidate ? 1 : 0,
-        'cc_no_cache': r.ccNoCache ? 1 : 0,
-        'cc_no_store': r.ccNoStore ? 1 : 0,
-        'cc_privacy': r.ccPrivacy,
-        'cc_other_json': r.ccOther.isEmpty ? null : jsonEncode(r.ccOther),
+        'cc_max_age': r.cacheControl.maxAge,
+        'cc_max_stale': r.cacheControl.maxStale,
+        'cc_min_fresh': r.cacheControl.minFresh,
+        'cc_must_revalidate': r.cacheControl.mustRevalidate ? 1 : 0,
+        'cc_no_cache': r.cacheControl.noCache ? 1 : 0,
+        'cc_no_store': r.cacheControl.noStore ? 1 : 0,
+        'cc_privacy': r.cacheControl.privacy,
+        'cc_other_json': r.cacheControl.other.isEmpty
+            ? null
+            : jsonEncode(r.cacheControl.other),
       };
 
   static Uint8List? _toBlob(List<int>? bytes) => switch (bytes) {
@@ -312,7 +335,7 @@ final class SqliteTileCacheStore({
   static DateTime? _dtFromMs(int? ms) =>
       ms != null ? DateTime.fromMillisecondsSinceEpoch(ms) : null;
 
-  static TileCacheEntryRecord? _recordFromRow(Map<String, Object?> row) {
+  static CacheResponse? _rowToCacheResponse(Map<String, Object?> row) {
     final key = row['cache_key'];
     final url = row['url'];
     final statusCode = row['status_code'];
@@ -325,28 +348,35 @@ final class SqliteTileCacheStore({
         respMs is! int) {
       return null;
     }
-    return TileCacheEntryRecord(
+    final priorityIdx =
+        ((row['priority'] as int?) ?? CachePriority.normal.index).clamp(
+          0,
+          CachePriority.values.length - 1,
+        );
+    return CacheResponse(
       key: key,
       url: url,
       statusCode: statusCode,
-      priorityIndex: (row['priority'] as int?) ?? CachePriority.normal.index,
-      requestDateMs: reqMs,
-      responseDateMs: respMs,
-      dateMs: row['date_ms'] as int?,
-      expiresMs: row['expires_ms'] as int?,
-      maxStaleMs: row['max_stale_ms'] as int?,
+      priority: CachePriority.values[priorityIdx],
+      requestDate: DateTime.fromMillisecondsSinceEpoch(reqMs),
+      responseDate: DateTime.fromMillisecondsSinceEpoch(respMs),
+      date: _dtFromMs(row['date_ms'] as int?),
+      expires: _dtFromMs(row['expires_ms'] as int?),
+      maxStale: _dtFromMs(row['max_stale_ms'] as int?),
       eTag: row['etag'] as String?,
       lastModified: row['last_modified'] as String?,
       content: _decodeBlob(row['content']),
       headers: _decodeBlob(row['headers']),
-      ccMaxAge: (row['cc_max_age'] as int?) ?? -1,
-      ccMaxStale: (row['cc_max_stale'] as int?) ?? -1,
-      ccMinFresh: (row['cc_min_fresh'] as int?) ?? -1,
-      ccMustRevalidate: ((row['cc_must_revalidate'] as int?) ?? 0) != 0,
-      ccNoCache: ((row['cc_no_cache'] as int?) ?? 0) != 0,
-      ccNoStore: ((row['cc_no_store'] as int?) ?? 0) != 0,
-      ccPrivacy: row['cc_privacy'] as String?,
-      ccOther: _decodeOther(row['cc_other_json']),
+      cacheControl: CacheControl(
+        maxAge: (row['cc_max_age'] as int?) ?? -1,
+        maxStale: (row['cc_max_stale'] as int?) ?? -1,
+        minFresh: (row['cc_min_fresh'] as int?) ?? -1,
+        mustRevalidate: ((row['cc_must_revalidate'] as int?) ?? 0) != 0,
+        noCache: ((row['cc_no_cache'] as int?) ?? 0) != 0,
+        noStore: ((row['cc_no_store'] as int?) ?? 0) != 0,
+        privacy: row['cc_privacy'] as String?,
+        other: _decodeOther(row['cc_other_json']),
+      ),
     );
   }
 
@@ -367,59 +397,5 @@ final class SqliteTileCacheStore({
       return const <String>[];
     }
     return const <String>[];
-  }
-
-  static TileCacheEntryRecord _fromCacheResponse(CacheResponse r) =>
-      TileCacheEntryRecord(
-        key: r.key,
-        url: r.url,
-        statusCode: r.statusCode,
-        priorityIndex: r.priority.index,
-        requestDateMs: r.requestDate.millisecondsSinceEpoch,
-        responseDateMs: r.responseDate.millisecondsSinceEpoch,
-        dateMs: r.date?.millisecondsSinceEpoch,
-        expiresMs: r.expires?.millisecondsSinceEpoch,
-        maxStaleMs: r.maxStale?.millisecondsSinceEpoch,
-        eTag: r.eTag,
-        lastModified: r.lastModified,
-        content: r.content,
-        headers: r.headers,
-        ccMaxAge: r.cacheControl.maxAge,
-        ccMaxStale: r.cacheControl.maxStale,
-        ccMinFresh: r.cacheControl.minFresh,
-        ccMustRevalidate: r.cacheControl.mustRevalidate,
-        ccNoCache: r.cacheControl.noCache,
-        ccNoStore: r.cacheControl.noStore,
-        ccPrivacy: r.cacheControl.privacy,
-        ccOther: r.cacheControl.other,
-      );
-
-  static CacheResponse _toCacheResponse(TileCacheEntryRecord r) {
-    final idx = r.priorityIndex.clamp(0, CachePriority.values.length - 1);
-    return CacheResponse(
-      key: r.key,
-      url: r.url,
-      statusCode: r.statusCode,
-      priority: CachePriority.values[idx],
-      requestDate: DateTime.fromMillisecondsSinceEpoch(r.requestDateMs),
-      responseDate: DateTime.fromMillisecondsSinceEpoch(r.responseDateMs),
-      date: _dtFromMs(r.dateMs),
-      expires: _dtFromMs(r.expiresMs),
-      maxStale: _dtFromMs(r.maxStaleMs),
-      eTag: r.eTag,
-      lastModified: r.lastModified,
-      content: r.content,
-      headers: r.headers,
-      cacheControl: CacheControl(
-        maxAge: r.ccMaxAge,
-        maxStale: r.ccMaxStale,
-        minFresh: r.ccMinFresh,
-        mustRevalidate: r.ccMustRevalidate,
-        noCache: r.ccNoCache,
-        noStore: r.ccNoStore,
-        privacy: r.ccPrivacy,
-        other: r.ccOther,
-      ),
-    );
   }
 }

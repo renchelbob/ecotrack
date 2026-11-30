@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:ecotrack_mobile/core/error/eco_error_banner_presenter.dart';
 import 'package:ecotrack_mobile/core/theme/eco_colors.dart';
@@ -37,6 +38,8 @@ final class _ShopScreenState() extends State<ShopScreen> {
 
   Future<void> _openItemDetail(ShopCatalogItem item) async {
     final bloc = context.read<ShopBloc>();
+    final stock = item.stockQuantity;
+    final isOutOfStock = stock != null && stock <= 0;
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: EcoColors.surfacePrimary,
@@ -66,11 +69,17 @@ final class _ShopScreenState() extends State<ShopScreen> {
               ),
               const SizedBox(height: 16),
               ElevatedButton(
-                onPressed: () {
-                  bloc.add(ShopItemAddedToCart(item));
-                  Navigator.of(ctx).pop();
-                },
-                child: Text('Добавить в корзину за ${item.pricePoints} ★'),
+                onPressed: isOutOfStock
+                    ? null
+                    : () {
+                        bloc.add(ShopItemAddedToCart(item));
+                        Navigator.of(ctx).pop();
+                      },
+                child: Text(
+                  isOutOfStock
+                      ? 'Нет в наличии'
+                      : 'Добавить в корзину за ${item.pricePoints} ★',
+                ),
               ),
             ],
           ),
@@ -261,7 +270,10 @@ final class const _ShopLoadedBody({
               _CatalogItemCard(
                 item: item,
                 onTap: () => onItemTap(item),
-                onAdd: () => bloc.add(ShopItemAddedToCart(item)),
+                onAdd: switch (item.stockQuantity) {
+                  final int stock when stock <= 0 => null,
+                  _ => () => bloc.add(ShopItemAddedToCart(item)),
+                },
               ),
               const SizedBox(height: 10),
             ],
@@ -306,82 +318,88 @@ final class const _QuickOrdersTile({
 final class const _CatalogItemCard({
   required final ShopCatalogItem item,
   required final VoidCallback onTap,
-  required final VoidCallback onAdd,
+  required final VoidCallback? onAdd,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => InkWell(
-    onTap: onTap,
-    borderRadius: const .all(.circular(20)),
-    child: DecoratedBox(
-      decoration: const BoxDecoration(
-        color: EcoColors.surfaceCard,
-        borderRadius: .all(.circular(20)),
-        border: .fromBorderSide(
-          BorderSide(color: EcoColors.borderMuted, width: 1.5),
+  Widget build(BuildContext context) {
+    final stock = item.stockQuantity;
+    final isOutOfStock = stock != null && stock <= 0;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: const .all(.circular(20)),
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          color: EcoColors.surfaceCard,
+          borderRadius: .all(.circular(20)),
+          border: .fromBorderSide(
+            BorderSide(color: EcoColors.borderMuted, width: 1.5),
+          ),
         ),
-      ),
-      child: Padding(
-        padding: const .all(14),
-        child: IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: .stretch,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: .start,
+        child: Padding(
+          padding: const .all(14),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: .stretch,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: .start,
+                    mainAxisAlignment: .center,
+                    children: [
+                      Text(item.title, style: EcoTypography.titleMedium),
+                      const SizedBox(height: 4),
+                      Text(
+                        item.partner?.name ?? item.subtitle,
+                        style: EcoTypography.bodyMedium,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        stock == null
+                            ? 'Виртуальный товар'
+                            : (isOutOfStock
+                                  ? 'Нет в наличии'
+                                  : 'Осталось: $stock шт.'),
+                        style: EcoTypography.labelSmall,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                const CustomPaint(
+                  size: Size(1, double.infinity),
+                  painter: _VerticalDashedDividerPainter(),
+                ),
+                const SizedBox(width: 10),
+                Column(
                   mainAxisAlignment: .center,
                   children: [
-                    Text(item.title, style: EcoTypography.titleMedium),
-                    const SizedBox(height: 4),
-                    Text(
-                      item.partner?.name ?? item.subtitle,
-                      style: EcoTypography.bodyMedium,
+                    DecoratedBox(
+                      decoration: const BoxDecoration(
+                        color: EcoColors.surfaceSubtle,
+                        borderRadius: .all(.circular(12)),
+                      ),
+                      child: Padding(
+                        padding: const .symmetric(horizontal: 12, vertical: 6),
+                        child: Text(
+                          '${item.pricePoints} ★',
+                          style: EcoTypography.tabularMetric,
+                        ),
+                      ),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      item.stockQuantity == null
-                          ? 'Виртуальный товар'
-                          : 'Осталось: ${item.stockQuantity} шт.',
-                      style: EcoTypography.labelSmall,
+                    const SizedBox(height: 8),
+                    ElevatedButton(
+                      onPressed: isOutOfStock ? null : onAdd,
+                      child: const Icon(LucideIcons.plus, size: 18),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(width: 10),
-              const CustomPaint(
-                size: Size(1, double.infinity),
-                painter: _VerticalDashedDividerPainter(),
-              ),
-              const SizedBox(width: 10),
-              Column(
-                mainAxisAlignment: .center,
-                children: [
-                  DecoratedBox(
-                    decoration: const BoxDecoration(
-                      color: EcoColors.surfaceSubtle,
-                      borderRadius: .all(.circular(12)),
-                    ),
-                    child: Padding(
-                      padding: const .symmetric(horizontal: 12, vertical: 6),
-                      child: Text(
-                        '${item.pricePoints} ★',
-                        style: EcoTypography.tabularMetric,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  ElevatedButton(
-                    onPressed: onAdd,
-                    child: const Icon(LucideIcons.plus, size: 18),
-                  ),
-                ],
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 final class const _VerticalDashedDividerPainter() extends CustomPainter {
@@ -429,6 +447,10 @@ final class _CartScreenState() extends State<CartScreen> {
       final balance = loaded?.pointsBalance ?? 0;
       final total = loaded?.cartTotalPoints ?? 0;
       final deficit = total - balance;
+      final hasOutOfStock = cart.any((line) {
+        final stock = line.item.stockQuantity;
+        return stock != null && (stock <= 0 || line.quantity > stock);
+      });
 
       return Scaffold(
         backgroundColor: EcoColors.surfacePrimary,
@@ -475,10 +497,19 @@ final class _CartScreenState() extends State<CartScreen> {
                             style: EcoTypography.labelSmall,
                           ),
                         ],
+                        if (hasOutOfStock) ...[
+                          const SizedBox(height: 6),
+                          const Text(
+                            'В корзине есть товары, которых нет в наличии',
+                            style: EcoTypography.labelSmall,
+                          ),
+                        ],
                         const SizedBox(height: 10),
                         ElevatedButton(
                           onPressed:
-                              deficit <= 0 && !(loaded?.isCheckingOut ?? false)
+                              deficit <= 0 &&
+                                  !hasOutOfStock &&
+                                  !(loaded?.isCheckingOut ?? false)
                               ? () => bloc.add(const ShopCheckoutSubmitted())
                               : null,
                           child: Text('Оформить заказ за $total ★'),
@@ -522,6 +553,11 @@ final class _CartScreenState() extends State<CartScreen> {
                     separatorBuilder: (_, _) => const SizedBox(height: 10),
                     itemBuilder: (_, idx) {
                       final line = cart[idx];
+                      final stock = line.item.stockQuantity;
+                      final maxAvailable = stock == null
+                          ? line.item.maxPerUserPerDay
+                          : math.min(line.item.maxPerUserPerDay, stock);
+                      final isOutOfStock = stock != null && stock <= 0;
                       return DecoratedBox(
                         decoration: const BoxDecoration(
                           color: EcoColors.surfaceCard,
@@ -543,6 +579,11 @@ final class _CartScreenState() extends State<CartScreen> {
                                       '${line.item.pricePoints} ★ × ${line.quantity} = ${line.item.pricePoints * line.quantity} ★',
                                       style: EcoTypography.labelSmall,
                                     ),
+                                    if (isOutOfStock)
+                                      const Text(
+                                        'Нет в наличии',
+                                        style: EcoTypography.labelSmall,
+                                      ),
                                   ],
                                 ),
                               ),
@@ -560,12 +601,14 @@ final class _CartScreenState() extends State<CartScreen> {
                                 style: EcoTypography.tabularMetric,
                               ),
                               IconButton(
-                                onPressed: () => bloc.add(
-                                  ShopCartQuantityChanged(
-                                    line.item.id,
-                                    line.quantity + 1,
-                                  ),
-                                ),
+                                onPressed: line.quantity < maxAvailable
+                                    ? () => bloc.add(
+                                        ShopCartQuantityChanged(
+                                          line.item.id,
+                                          line.quantity + 1,
+                                        ),
+                                      )
+                                    : null,
                                 icon: const Icon(LucideIcons.plus),
                               ),
                             ],

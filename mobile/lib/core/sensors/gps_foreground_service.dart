@@ -57,9 +57,12 @@ final class GpsForegroundService({
   final StreamController<({double lat, double lon, double accuracy})>
   _positionController =
       StreamController<({double lat, double lon, double accuracy})>.broadcast();
+  final StreamController<bool> _trackingStateController =
+      StreamController<bool>.broadcast();
 
   final Map<String, int> _maxRecordedAtMsByDate = <String, int>{};
   final Map<String, Set<int>> _unseededSeqNosByDate = <String, Set<int>>{};
+  final Map<String, int> _seededBootOffsetByDate = <String, int>{};
 
   StreamSubscription<Position>? _positionSub;
   Timer? _batchAgeTimer;
@@ -76,6 +79,14 @@ final class GpsForegroundService({
 
   Stream<({double lat, double lon, double accuracy})> get positionStream =>
       _positionController.stream;
+
+  Stream<bool> get trackingStateStream => _trackingStateController.stream;
+
+  void _emitTrackingState(bool isTracking) {
+    if (!_trackingStateController.isClosed) {
+      _trackingStateController.add(isTracking);
+    }
+  }
 
   static double _sanitizeNonNegFinite(double value) =>
       value.isFinite && value >= 0.0 ? value : 0.0;
@@ -122,8 +133,19 @@ final class GpsForegroundService({
       _ => null,
     };
     if (action == stopGpsActionId && _isTracking) {
-      unawaited(stopTracking());
+      unawaited(_stopTrackingFromNotification());
     }
+  }
+
+  Future<void> _stopTrackingFromNotification() async {
+    await _stopTrackingInternal(emitState: false);
+    if (_database.isInitialized) {
+      await _database.database.update(
+        'local_user_profile',
+        const <String, Object?>{'is_gps_tracking_enabled': 0},
+      );
+    }
+    _emitTrackingState(false);
   }
 
   void _registerTaskCallback() {
@@ -247,7 +269,7 @@ final class GpsForegroundService({
       return;
     }
     final hasPermission = await checkAndRequestPermission();
-    if (!hasPermission) {
+    if (!hasPermission || _disposed) {
       return;
     }
 
@@ -258,21 +280,37 @@ final class GpsForegroundService({
     _lastBatchFlushMs = DateTime.now().millisecondsSinceEpoch;
     unawaited(stepBridge?.readPersistedBootCounter());
 
+    const title = 'EcoTrack записывает пеший маршрут';
+    final text = 'Интервал GPS: $intervalSeconds сек · Идёт запись';
+    const buttons = <NotificationButton>[
+      NotificationButton(id: stopGpsActionId, text: 'Остановить GPS'),
+    ];
     try {
-      await FlutterForegroundTask.startService(
-        notificationTitle: 'EcoTrack записывает пеший маршрут',
-        notificationText: 'Интервал GPS: $intervalSeconds сек · Идёт запись',
-        notificationButtons: const [
-          NotificationButton(id: stopGpsActionId, text: 'Остановить GPS'),
-        ],
-        callback: _foregroundTaskCallback,
-      );
+      final running = await FlutterForegroundTask.isRunningService;
+      if (running) {
+        await FlutterForegroundTask.updateService(
+          notificationTitle: title,
+          notificationText: text,
+          notificationButtons: buttons,
+          callback: _foregroundTaskCallback,
+        );
+      } else {
+        await FlutterForegroundTask.startService(
+          notificationTitle: title,
+          notificationText: text,
+          notificationButtons: buttons,
+          callback: _foregroundTaskCallback,
+        );
+      }
     } on PlatformException {
       // Continue stream capture when foreground service notification is unavailable.
     } on MissingPluginException {
       // Continue stream capture in unit test environments without platform channel.
     }
 
+    if (_disposed) {
+      return;
+    }
     _batchAgeTimer?.cancel();
     _batchAgeTimer = Timer.periodic(
       const Duration(seconds: 60),
@@ -286,8 +324,10 @@ final class GpsForegroundService({
           (pos) => unawaited(_handlePositionFix(pos)),
           onError: (Object _) {
             _isTracking = false;
+            _emitTrackingState(false);
           },
         );
+    _emitTrackingState(true);
   }
 
   Future<void> _flushExpiredPendingDates() async {
@@ -349,8 +389,10 @@ final class GpsForegroundService({
 
       final int cumulativeSteps;
       if (liveBootSteps != null) {
-        cumulativeSteps = math.max(0, liveBootSteps);
-        await _backfillUnseededStepsTxn(txn, activityDate, cumulativeSteps);
+        final safeBoot = math.max(0, liveBootSteps);
+        await _backfillUnseededStepsTxn(txn, activityDate, safeBoot);
+        final offset = _seededBootOffsetByDate[activityDate] ?? 0;
+        cumulativeSteps = math.max(0, safeBoot - offset);
       } else if (prevRows.isNotEmpty) {
         cumulativeSteps =
             (prevRows.first['cumulative_steps'] as num?)?.toInt() ?? 0;
@@ -458,19 +500,196 @@ final class GpsForegroundService({
   Future<void> _backfillUnseededStepsTxn(
     Transaction txn,
     String activityDate,
-    int seededSteps,
+    int liveBootSteps,
   ) async {
     final unseeded = _unseededSeqNosByDate[activityDate];
     if (unseeded == null || unseeded.isEmpty) {
       return;
     }
-    final seqList = unseeded.toList();
-    final placeholders = List<String>.filled(seqList.length, '?').join(',');
-    await txn.rawUpdate(
-      'UPDATE local_gps_track_points SET cumulative_steps = ?, delta_steps = 0 '
-      'WHERE activity_date = ? AND sync_status = ? AND seq_no IN ($placeholders)',
-      <Object?>[seededSteps, activityDate, 'pending', ...seqList],
+
+    final pointInfo = await _inspectUnseededPointsTxn(
+      txn,
+      activityDate,
+      unseeded.toList(),
     );
+    final outboxInfo = await _inspectUnseededOutboxTxn(
+      txn,
+      activityDate,
+      unseeded,
+    );
+
+    if (pointInfo.hasNonPending || outboxInfo.hasInFlight) {
+      _seededBootOffsetByDate.putIfAbsent(activityDate, () => liveBootSteps);
+    }
+    final offset = _seededBootOffsetByDate[activityDate] ?? 0;
+    final effectiveSeededSteps = math.max(0, liveBootSteps - offset);
+
+    if (pointInfo.pendingSeqNos.isNotEmpty) {
+      final pendingList = pointInfo.pendingSeqNos.toList();
+      final placeholders = List<String>.filled(
+        pendingList.length,
+        '?',
+      ).join(',');
+      await txn.rawUpdate(
+        'UPDATE local_gps_track_points SET cumulative_steps = ?, delta_steps = 0 '
+        'WHERE activity_date = ? AND sync_status = ? AND seq_no IN ($placeholders)',
+        <Object?>[
+          effectiveSeededSteps,
+          activityDate,
+          'pending',
+          ...pendingList,
+        ],
+      );
+    }
+
+    for (final candidate in outboxInfo.pendingRows) {
+      final updatedJson = _rewriteOutboxBatchSteps(
+        payloadJson: candidate.payloadJson,
+        pendingUnseededSeqNos: pointInfo.pendingSeqNos,
+        seededSteps: effectiveSeededSteps,
+      );
+      if (updatedJson != null) {
+        await txn.update(
+          OutboxDispatcher.tableName,
+          <String, Object?>{'payload_json': updatedJson},
+          where: 'outbox_id = ? AND status = ?',
+          whereArgs: <Object?>[
+            candidate.outboxId,
+            OutboxDispatcher.statusPending,
+          ],
+        );
+      }
+    }
+  }
+
+  Future<({Set<int> pendingSeqNos, bool hasNonPending})>
+  _inspectUnseededPointsTxn(
+    Transaction txn,
+    String activityDate,
+    List<int> seqList,
+  ) async {
+    final placeholders = List<String>.filled(seqList.length, '?').join(',');
+    final rows = await txn.query(
+      'local_gps_track_points',
+      columns: const ['seq_no', 'sync_status'],
+      where: 'activity_date = ? AND seq_no IN ($placeholders)',
+      whereArgs: <Object?>[activityDate, ...seqList],
+    );
+    final pendingSeqNos = <int>{};
+    var hasNonPending = false;
+    for (final row in rows) {
+      final seqNo = (row['seq_no'] as num?)?.toInt();
+      if (seqNo == null) {
+        continue;
+      }
+      if (row['sync_status'] == 'pending') {
+        pendingSeqNos.add(seqNo);
+      } else {
+        hasNonPending = true;
+      }
+    }
+    return (pendingSeqNos: pendingSeqNos, hasNonPending: hasNonPending);
+  }
+
+  Future<
+    ({List<({int outboxId, String payloadJson})> pendingRows, bool hasInFlight})
+  >
+  _inspectUnseededOutboxTxn(
+    Transaction txn,
+    String activityDate,
+    Set<int> unseeded,
+  ) async {
+    final outboxRows = await txn.query(
+      OutboxDispatcher.tableName,
+      columns: const ['outbox_id', 'status', 'payload_json'],
+      where: 'operation_type = ? AND status IN (?, ?)',
+      whereArgs: const <Object?>[
+        'upload_gps_track_batch',
+        OutboxDispatcher.statusPending,
+        OutboxDispatcher.statusInFlight,
+      ],
+    );
+    final pendingRows = <({int outboxId, String payloadJson})>[];
+    var hasInFlight = false;
+    for (final row in outboxRows) {
+      final outboxId = (row['outbox_id'] as num?)?.toInt();
+      final status = row['status'] as String?;
+      final payloadJson = row['payload_json'] as String?;
+      if (outboxId == null ||
+          payloadJson == null ||
+          !_batchTouchesAnySeqNo(payloadJson, activityDate, unseeded)) {
+        continue;
+      }
+      if (status == OutboxDispatcher.statusInFlight) {
+        hasInFlight = true;
+      } else if (status == OutboxDispatcher.statusPending) {
+        pendingRows.add((outboxId: outboxId, payloadJson: payloadJson));
+      }
+    }
+    return (pendingRows: pendingRows, hasInFlight: hasInFlight);
+  }
+
+  static bool _batchTouchesAnySeqNo(
+    String payloadJson,
+    String activityDate,
+    Set<int> targetSeqNos,
+  ) {
+    final seqNos = <int>{};
+    _collectQueuedSeqNosFromPayload(payloadJson, activityDate, seqNos);
+    return seqNos.any(targetSeqNos.contains);
+  }
+
+  static String? _rewriteOutboxBatchSteps({
+    required String payloadJson,
+    required Set<int> pendingUnseededSeqNos,
+    required int seededSteps,
+  }) {
+    if (pendingUnseededSeqNos.isEmpty) {
+      return null;
+    }
+    try {
+      final decoded = jsonDecode(payloadJson);
+      if (decoded is! Map<Object?, Object?>) {
+        return null;
+      }
+      final rawPoints = decoded['points'];
+      if (rawPoints is! List<Object?>) {
+        return null;
+      }
+      var changed = false;
+      final nextPoints = <Object?>[];
+      for (final point in rawPoints) {
+        if (point is Map<Object?, Object?>) {
+          final copy = _copyStringMap(point);
+          final seqNo = (copy['seq_no'] as num?)?.toInt();
+          if (seqNo != null && pendingUnseededSeqNos.contains(seqNo)) {
+            copy['cumulative_steps'] = seededSteps;
+            changed = true;
+          }
+          nextPoints.add(copy);
+        } else {
+          nextPoints.add(point);
+        }
+      }
+      if (!changed) {
+        return null;
+      }
+      final rootCopy = _copyStringMap(decoded);
+      rootCopy['points'] = nextPoints;
+      return jsonEncode(rootCopy);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  static Map<String, Object?> _copyStringMap(Map<Object?, Object?> raw) {
+    final result = <String, Object?>{};
+    for (final entry in raw.entries) {
+      if (entry.key case final String key) {
+        result[key] = entry.value;
+      }
+    }
+    return result;
   }
 
   Future<bool> _maybeFlushPendingPoints(
@@ -478,6 +697,11 @@ final class GpsForegroundService({
     bool force = false,
   }) async {
     if (!_database.isInitialized) {
+      return false;
+    }
+    if (stepBridge != null &&
+        !force &&
+        (_unseededSeqNosByDate[activityDate]?.isNotEmpty ?? false)) {
       return false;
     }
     final rows = await _database.database.query(
@@ -644,7 +868,20 @@ final class GpsForegroundService({
 
   Future<void> flushPendingToday() => flushPendingAllDates();
 
-  Future<void> stopTracking() async {
+  Future<void> stopTracking({
+    bool flushPending = true,
+    bool syncStepsOnStop = true,
+  }) => _stopTrackingInternal(
+    flushPending: flushPending,
+    syncStepsOnStop: syncStepsOnStop,
+    emitState: true,
+  );
+
+  Future<void> _stopTrackingInternal({
+    bool flushPending = true,
+    bool syncStepsOnStop = true,
+    required bool emitState,
+  }) async {
     _isTracking = false;
     _batchAgeTimer?.cancel();
     _batchAgeTimer = null;
@@ -652,17 +889,28 @@ final class GpsForegroundService({
     _unregisterLifecycleObserver();
     await _positionSub?.cancel();
     _positionSub = null;
-    await flushPendingAllDates();
-    if (stepBridge != null) {
+    if (flushPending) {
+      await flushPendingAllDates();
+    }
+    if (syncStepsOnStop && stepBridge != null) {
       unawaited(stepBridge?.syncFromLocalProfile());
     }
 
     try {
       await FlutterForegroundTask.stopService();
     } on PlatformException {
+      if (emitState) {
+        _emitTrackingState(false);
+      }
       return;
     } on MissingPluginException {
+      if (emitState) {
+        _emitTrackingState(false);
+      }
       return;
+    }
+    if (emitState) {
+      _emitTrackingState(false);
     }
   }
 
@@ -694,6 +942,9 @@ final class GpsForegroundService({
     await stopTracking();
     if (!_positionController.isClosed) {
       await _positionController.close();
+    }
+    if (!_trackingStateController.isClosed) {
+      await _trackingStateController.close();
     }
   }
 }

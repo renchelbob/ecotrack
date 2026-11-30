@@ -29,14 +29,30 @@ const String _baseCartoLightUrl =
     'https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png';
 const String _baseCartoVoyagerUrl =
     'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png';
-final String _defaultMapTileUrlTemplate = _envMapTileUrlTemplate.isNotEmpty
-    ? _envMapTileUrlTemplate
-    : (_defaultCartoApiKey.isNotEmpty
-          ? '$_baseCartoLightUrl?key=$_defaultCartoApiKey'
-          : _baseCartoLightUrl);
-final String _fallbackMapTileUrlTemplate = _defaultCartoApiKey.isNotEmpty
-    ? '$_baseCartoVoyagerUrl?key=$_defaultCartoApiKey'
-    : _baseCartoVoyagerUrl;
+
+String _resolveCartoTileUrl(String template, String apiKey) {
+  if (apiKey.isEmpty || template.contains('key=')) {
+    return template;
+  }
+  final uri = Uri.tryParse(template);
+  if (uri != null &&
+      (uri.host == 'cartocdn.com' || uri.host.endsWith('.cartocdn.com'))) {
+    final separator = template.contains('?') ? '&' : '?';
+    return '$template${separator}key=$apiKey';
+  }
+  return template;
+}
+
+final String _defaultMapTileUrlTemplate = _resolveCartoTileUrl(
+  _envMapTileUrlTemplate.isNotEmpty
+      ? _envMapTileUrlTemplate
+      : _baseCartoLightUrl,
+  _defaultCartoApiKey,
+);
+final String _fallbackMapTileUrlTemplate = _resolveCartoTileUrl(
+  _baseCartoVoyagerUrl,
+  _defaultCartoApiKey,
+);
 const String _mapTileUserAgent = 'EcoTrackMobile/1.0 (https://ecotrack.ru)';
 
 final class const MapActivityScreen({
@@ -54,6 +70,8 @@ final class _MapActivityScreenState() extends State<MapActivityScreen> {
   final MapController _mapController = MapController();
   final LayerHitNotifier<int> _segmentHitNotifier = ValueNotifier(null);
   late final CacheStore _tileCacheStore;
+  MemCacheStore? _ownedPrimaryCacheStore;
+  MemCacheStore? _ownedFallbackStore;
 
   StreamSubscription<MapEvent>? _mapEventSub;
   Timer? _bboxDebounceTimer;
@@ -66,25 +84,43 @@ final class _MapActivityScreenState() extends State<MapActivityScreen> {
   String get _effectiveTileUrl =>
       widget.tileUrlTemplate ?? _defaultMapTileUrlTemplate;
 
+  void _clearSegmentSelectionFields() {
+    _selectedStartSeq = null;
+    _selectedEndSeq = null;
+    _armedHandle = null;
+    _dragScreenOffset = null;
+  }
+
   @override
   void initState() {
     super.initState();
     final bloc = context.read<MapActivityBloc>();
-    final storage = bloc.tileCacheStorage;
-    _tileCacheStore =
-        widget.tileCacheStore ??
-        BackupCacheStore(
-          primary: MemCacheStore(
-            maxSize: 16 * 1024 * 1024,
-            maxEntrySize: 1024 * 1024,
-          ),
-          secondary: storage != null
-              ? _StorageBackedTileCacheStore(storage)
-              : MemCacheStore(
-                  maxSize: 8 * 1024 * 1024,
-                  maxEntrySize: 1024 * 1024,
-                ),
+    final widgetStore = widget.tileCacheStore;
+    if (widgetStore != null) {
+      _tileCacheStore = widgetStore;
+    } else {
+      final primary = MemCacheStore(
+        maxSize: 16 * 1024 * 1024,
+        maxEntrySize: 1024 * 1024,
+      );
+      _ownedPrimaryCacheStore = primary;
+      final sharedStore = bloc.tileCacheStore;
+      final CacheStore secondary;
+      if (sharedStore != null) {
+        secondary = sharedStore;
+      } else {
+        final fallback = MemCacheStore(
+          maxSize: 8 * 1024 * 1024,
+          maxEntrySize: 1024 * 1024,
         );
+        _ownedFallbackStore = fallback;
+        secondary = fallback;
+      }
+      _tileCacheStore = BackupCacheStore(
+        primary: primary,
+        secondary: secondary,
+      );
+    }
 
     final initialDate = widget.initialDateIso;
     if (bloc.state is MapActivityLoading) {
@@ -111,6 +147,7 @@ final class _MapActivityScreenState() extends State<MapActivityScreen> {
     }
     final nextDate = widget.initialDateIso;
     if (oldWidget.initialDateIso != nextDate && nextDate != null) {
+      _clearSegmentSelectionFields();
       bloc.add(MapDateSelected(nextDate));
     }
   }
@@ -123,7 +160,12 @@ final class _MapActivityScreenState() extends State<MapActivityScreen> {
       ..removeListener(_onPolylineHitChanged)
       ..dispose();
     _mapController.dispose();
-    unawaited(_tileCacheStore.close());
+    if (_ownedPrimaryCacheStore case final primary?) {
+      unawaited(primary.close());
+    }
+    if (_ownedFallbackStore case final fallback?) {
+      unawaited(fallback.close());
+    }
     super.dispose();
   }
 
@@ -472,58 +514,69 @@ final class _MapActivityScreenState() extends State<MapActivityScreen> {
 
   @override
   Widget build(BuildContext context) =>
-      BlocConsumer<MapActivityBloc, MapActivityState>(
-        listenWhen: (prev, curr) {
-          if (curr is! MapActivityReady) return false;
-          if (prev is! MapActivityReady) return true;
-          return prev.bannerError != curr.bannerError ||
-              prev.feedbackMessage != curr.feedbackMessage ||
-              prev.wasteView.selectedPoint != curr.wasteView.selectedPoint;
-        },
-        listener: (context, state) {
-          if (state case final MapActivityReady ready) {
-            if (ready.bannerError case final err?) {
-              EcoErrorBannerPresenter.show(context, err);
-              context.read<MapActivityBloc>().add(const MapFeedbackCleared());
-            } else if (ready.feedbackMessage case final msg?) {
-              EcoTopBannerOverlay.instance.showMessage(msg);
-              context.read<MapActivityBloc>().add(const MapFeedbackCleared());
-            }
-          }
-        },
-        builder: (context, state) => Scaffold(
-          backgroundColor: EcoColors.surfacePrimary,
-          body: switch (state) {
-            MapActivityLoading() => const Center(
-              child: CircularProgressIndicator(color: EcoColors.inkPrimary),
-            ),
-            MapActivityReady() => _MapViewportStack(
-              ready: state,
-              mapController: _mapController,
-              tileCacheStore: _tileCacheStore,
-              tileUrlTemplate: _effectiveTileUrl,
-              segmentHitNotifier: _segmentHitNotifier,
-              currentZoom: _currentZoom,
-              selectedSegment: state.mode == .myRoutes
-                  ? _resolveSelection(state.routeView.detail)
-                  : null,
-              segmentCallbacks: _SegmentSelectionCallbacks(
-                onHandleTapped: _onHandleTapped,
-                onDragStarted: _onHandleDragStarted,
-                onDragUpdated: (handle, delta) =>
-                    _onHandleDragUpdated(handle, delta, state.routeView.detail),
-                onDragEnded: _onHandleDragEnded,
-                onMapTapped: (latLng) =>
-                    _onRouteMapTapped(latLng, state.routeView.detail),
-              ),
-              onOpenGpsInterval: () => unawaited(_openGpsIntervalPicker(state)),
-              onOpenTransportSheet: () =>
-                  unawaited(_openTransportSheet(state: state)),
-              onOpenSuggestModal: () =>
-                  unawaited(_openSuggestPointModal(state)),
-              onNavigatePoint: (pt) => unawaited(_openExternalNavigator(pt)),
-            ),
+      BlocListener<MapActivityBloc, MapActivityState>(
+        listenWhen: (prev, curr) =>
+            prev is MapActivityReady &&
+            curr is MapActivityReady &&
+            prev.routeView.selectedDateIso != curr.routeView.selectedDateIso,
+        listener: (_, _) => setState(_clearSegmentSelectionFields),
+        child: BlocConsumer<MapActivityBloc, MapActivityState>(
+          listenWhen: (prev, curr) {
+            if (curr is! MapActivityReady) return false;
+            if (prev is! MapActivityReady) return true;
+            return prev.bannerError != curr.bannerError ||
+                prev.feedbackMessage != curr.feedbackMessage ||
+                prev.wasteView.selectedPoint != curr.wasteView.selectedPoint;
           },
+          listener: (context, state) {
+            if (state case final MapActivityReady ready) {
+              if (ready.bannerError case final err?) {
+                EcoErrorBannerPresenter.show(context, err);
+                context.read<MapActivityBloc>().add(const MapFeedbackCleared());
+              } else if (ready.feedbackMessage case final msg?) {
+                EcoTopBannerOverlay.instance.showMessage(msg);
+                context.read<MapActivityBloc>().add(const MapFeedbackCleared());
+              }
+            }
+          },
+          builder: (context, state) => Scaffold(
+            backgroundColor: EcoColors.surfacePrimary,
+            body: switch (state) {
+              MapActivityLoading() => const Center(
+                child: CircularProgressIndicator(color: EcoColors.inkPrimary),
+              ),
+              MapActivityReady() => _MapViewportStack(
+                ready: state,
+                mapController: _mapController,
+                tileCacheStore: _tileCacheStore,
+                tileUrlTemplate: _effectiveTileUrl,
+                segmentHitNotifier: _segmentHitNotifier,
+                currentZoom: _currentZoom,
+                selectedSegment: state.mode == .myRoutes
+                    ? _resolveSelection(state.routeView.detail)
+                    : null,
+                segmentCallbacks: _SegmentSelectionCallbacks(
+                  onHandleTapped: _onHandleTapped,
+                  onDragStarted: _onHandleDragStarted,
+                  onDragUpdated: (handle, delta) => _onHandleDragUpdated(
+                    handle,
+                    delta,
+                    state.routeView.detail,
+                  ),
+                  onDragEnded: _onHandleDragEnded,
+                  onMapTapped: (latLng) =>
+                      _onRouteMapTapped(latLng, state.routeView.detail),
+                ),
+                onOpenGpsInterval: () =>
+                    unawaited(_openGpsIntervalPicker(state)),
+                onOpenTransportSheet: () =>
+                    unawaited(_openTransportSheet(state: state)),
+                onOpenSuggestModal: () =>
+                    unawaited(_openSuggestPointModal(state)),
+                onNavigatePoint: (pt) => unawaited(_openExternalNavigator(pt)),
+              ),
+            },
+          ),
         ),
       );
 }
@@ -1403,7 +1456,7 @@ final class const _FractionFilterBar({
       mainAxisSize: .min,
       children: [
         SizedBox(
-          height: 44,
+          height: 48,
           child: ListView(
             scrollDirection: .horizontal,
             padding: const .symmetric(horizontal: 16),
@@ -1970,7 +2023,7 @@ final class const _WastePointDetailSheet({
                 ],
               ),
               Text(
-                '${point.status.labelRu} · $verifiedLabel · Подтверждений: ${point.confirmationsCount}',
+                '${point.status.labelRu} · $verifiedLabel · Подтверждений: ${point.confirmationsCount} · Жалоб: ${point.issuesCount}',
                 style: EcoTypography.labelSmall,
               ),
               if (point.addressText case final address?) ...[
@@ -2291,122 +2344,6 @@ final class _SuggestWastePointSheetState()
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-final class _StorageBackedTileCacheStore(final TileCacheStorage _storage)
-    extends CacheStore {
-  @override
-  Future<bool> exists(String key) => _storage.exists(key);
-
-  @override
-  Future<CacheResponse?> get(String key) async {
-    final record = await _storage.getRecord(key);
-    return record != null ? _toResponse(record) : null;
-  }
-
-  @override
-  Future<List<CacheResponse>> getFromPath(
-    RegExp pathPattern, {
-    Map<String, String?>? queryParams,
-  }) async {
-    final records = await _storage.getAllRecords();
-    final out = <CacheResponse>[];
-    for (final record in records) {
-      if (pathExists(record.url, pathPattern, queryParams: queryParams)) {
-        out.add(_toResponse(record));
-      }
-    }
-    return out;
-  }
-
-  @override
-  Future<void> set(CacheResponse response) => _storage.upsertRecord(
-    TileCacheEntryRecord(
-      key: response.key,
-      url: response.url,
-      statusCode: response.statusCode,
-      priorityIndex: response.priority.index,
-      requestDateMs: response.requestDate.millisecondsSinceEpoch,
-      responseDateMs: response.responseDate.millisecondsSinceEpoch,
-      dateMs: response.date?.millisecondsSinceEpoch,
-      expiresMs: response.expires?.millisecondsSinceEpoch,
-      maxStaleMs: response.maxStale?.millisecondsSinceEpoch,
-      eTag: response.eTag,
-      lastModified: response.lastModified,
-      content: response.content,
-      headers: response.headers,
-      ccMaxAge: response.cacheControl.maxAge,
-      ccMaxStale: response.cacheControl.maxStale,
-      ccMinFresh: response.cacheControl.minFresh,
-      ccMustRevalidate: response.cacheControl.mustRevalidate,
-      ccNoCache: response.cacheControl.noCache,
-      ccNoStore: response.cacheControl.noStore,
-      ccPrivacy: response.cacheControl.privacy,
-      ccOther: response.cacheControl.other,
-    ),
-  );
-
-  @override
-  Future<void> delete(String key, {bool staleOnly = false}) =>
-      _storage.deleteRecord(key, staleOnly: staleOnly);
-
-  @override
-  Future<void> deleteFromPath(
-    RegExp pathPattern, {
-    Map<String, String?>? queryParams,
-  }) async {
-    final records = await _storage.getAllRecords();
-    final keysToDelete = <String>[
-      for (final record in records)
-        if (pathExists(record.url, pathPattern, queryParams: queryParams))
-          record.key,
-    ];
-    await _storage.deleteRecords(keysToDelete);
-  }
-
-  @override
-  Future<void> clean({
-    CachePriority priorityOrBelow = CachePriority.high,
-    bool staleOnly = false,
-  }) => _storage.cleanRecords(
-    maxPriorityIndex: priorityOrBelow.index,
-    staleOnly: staleOnly,
-  );
-
-  @override
-  Future<void> close() => _storage.closeStorage();
-
-  static DateTime? _dtFromMs(int? ms) =>
-      ms != null ? DateTime.fromMillisecondsSinceEpoch(ms) : null;
-
-  static CacheResponse _toResponse(TileCacheEntryRecord r) {
-    final idx = r.priorityIndex.clamp(0, CachePriority.values.length - 1);
-    return CacheResponse(
-      key: r.key,
-      url: r.url,
-      statusCode: r.statusCode,
-      priority: CachePriority.values[idx],
-      requestDate: DateTime.fromMillisecondsSinceEpoch(r.requestDateMs),
-      responseDate: DateTime.fromMillisecondsSinceEpoch(r.responseDateMs),
-      date: _dtFromMs(r.dateMs),
-      expires: _dtFromMs(r.expiresMs),
-      maxStale: _dtFromMs(r.maxStaleMs),
-      eTag: r.eTag,
-      lastModified: r.lastModified,
-      content: r.content,
-      headers: r.headers,
-      cacheControl: CacheControl(
-        maxAge: r.ccMaxAge,
-        maxStale: r.ccMaxStale,
-        minFresh: r.ccMinFresh,
-        mustRevalidate: r.ccMustRevalidate,
-        noCache: r.ccNoCache,
-        noStore: r.ccNoStore,
-        privacy: r.ccPrivacy,
-        other: r.ccOther,
       ),
     );
   }

@@ -416,6 +416,13 @@ final class const _ProfileHeaderCard({
   required final VoidCallback onEditName,
   required final VoidCallback onCopyFriendCode,
 }) extends StatelessWidget {
+  IconData _avatarIconForSeed(String? seed) => switch (seed) {
+    'fox_leaf' => LucideIcons.sprout,
+    'fox_glasses' => LucideIcons.glasses,
+    'fox_crown' => LucideIcons.crown,
+    _ => LucideIcons.cat,
+  };
+
   @override
   Widget build(BuildContext context) {
     final badgeIcons = [
@@ -449,8 +456,8 @@ final class const _ProfileHeaderCard({
                   children: [
                     GestureDetector(
                       onTap: onCycleAvatar,
-                      child: const DecoratedBox(
-                        decoration: BoxDecoration(
+                      child: DecoratedBox(
+                        decoration: const BoxDecoration(
                           color: EcoColors.fillDisabled,
                           shape: .circle,
                         ),
@@ -458,7 +465,7 @@ final class const _ProfileHeaderCard({
                           width: 64,
                           height: 64,
                           child: Icon(
-                            LucideIcons.cat,
+                            _avatarIconForSeed(profile.avatarUrl),
                             size: 32,
                             color: EcoColors.inkPrimary,
                           ),
@@ -487,23 +494,30 @@ final class const _ProfileHeaderCard({
                           InkWell(
                             onTap: onCopyFriendCode,
                             borderRadius: const .all(.circular(999)),
-                            child: DecoratedBox(
-                              decoration: const BoxDecoration(
-                                color: EcoColors.surfacePrimary,
-                                borderRadius: .all(.circular(999)),
-                                border: .fromBorderSide(
-                                  BorderSide(color: EcoColors.borderMuted),
-                                ),
-                              ),
-                              child: Padding(
-                                padding: const .symmetric(
-                                  horizontal: 10,
-                                  vertical: 4,
-                                ),
-                                child: Text(
-                                  'Код друга: ${profile.friendCode}',
-                                  style: EcoTypography.labelSmall.copyWith(
-                                    color: EcoColors.inkPrimary,
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(minHeight: 48),
+                              child: Align(
+                                alignment: .centerLeft,
+                                widthFactor: 1.0,
+                                child: DecoratedBox(
+                                  decoration: const BoxDecoration(
+                                    color: EcoColors.surfacePrimary,
+                                    borderRadius: .all(.circular(999)),
+                                    border: .fromBorderSide(
+                                      BorderSide(color: EcoColors.borderMuted),
+                                    ),
+                                  ),
+                                  child: Padding(
+                                    padding: const .symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    child: Text(
+                                      'Код друга: ${profile.friendCode}',
+                                      style: EcoTypography.labelSmall.copyWith(
+                                        color: EcoColors.inkPrimary,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),

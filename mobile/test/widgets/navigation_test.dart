@@ -342,6 +342,9 @@ final class _StubMapActivityRepo() implements MapActivityRepository {
   get currentPositionStream => const Stream.empty();
 
   @override
+  Stream<bool> get gpsTrackingStateStream => const Stream.empty();
+
+  @override
   Future<({double lat, double lon, double accuracy})?>
   getLastKnownOrCurrentPosition() async => null;
 }

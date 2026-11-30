@@ -8,6 +8,7 @@ import 'package:ecotrack_mobile/core/network/dio_client.dart';
 import 'package:ecotrack_mobile/core/network/token_store.dart';
 import 'package:ecotrack_mobile/core/push/push_provider.dart';
 import 'package:ecotrack_mobile/core/sensors/gps_foreground_service.dart';
+import 'package:ecotrack_mobile/core/sensors/step_sensor_bridge.dart';
 import 'package:ecotrack_mobile/core/utils/co2_math.dart';
 import 'package:ecotrack_mobile/core/utils/uuid_v7.dart';
 import 'package:ecotrack_mobile/features/profile_social/data/profile_sqlite_dao.dart';
@@ -21,6 +22,7 @@ final class ProfileRepositoryImpl(
   final TokenStore _tokenStore,
   final OutboxDispatcher _outbox, {
   final GpsForegroundService? gpsService,
+  final StepSensorBridge? stepBridge,
   final PushProvider? pushProvider,
 }) implements ProfileRepository {
   late final ProfileSqliteDao _profileDao = ProfileSqliteDao(_db, _outbox);
@@ -388,9 +390,10 @@ final class ProfileRepositoryImpl(
     // Halt background sensors/outbox and revoke push token before the user
     // record and JWT become invalid on the server.
     final wasPausedForGate = _outbox.isPausedForGate;
+    await stepBridge?.stopLivePedometer();
+    await gpsService?.stopTracking(flushPending: false, syncStepsOnStop: false);
     await _outbox.pauseAndDrain();
     _outbox.pauseForGate();
-    await gpsService?.stopTracking();
     await _unregisterPushTokenBestEffort();
 
     final result = await _dioClient.delete<AccountDeletionReceipt>(
@@ -414,6 +417,7 @@ final class ProfileRepositoryImpl(
       _outbox
         ..resumeQueue(autoFlush: false)
         ..startWorker();
+      stepBridge?.startLivePedometer();
     }
     return result;
   }

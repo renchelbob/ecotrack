@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:dio_cache_interceptor/dio_cache_interceptor.dart';
+import 'package:ecotrack_mobile/core/cache/tile_cache_store_provider.dart';
 import 'package:ecotrack_mobile/core/database/outbox_dispatcher.dart';
 import 'package:ecotrack_mobile/core/database/sqlite_database.dart';
 import 'package:ecotrack_mobile/core/error/app_error.dart';
@@ -23,7 +25,7 @@ final class MapRepositoryImpl(
   final StepSensorBridge _steps,
   final GpsForegroundService _gps, [
   final SqliteTileCacheStore? _overrideTileCacheStore,
-]) implements MapActivityRepository, TileCacheStorageProvider {
+]) implements MapActivityRepository, TileCacheStoreProvider {
   static const int _maxCachedWastePoints = 10000;
   static const int _wastePointsTtlMs = 24 * 60 * 60 * 1000;
   static const Distance _distance = Distance(roundResult: false);
@@ -34,7 +36,7 @@ final class MapRepositoryImpl(
       _overrideTileCacheStore ?? SqliteTileCacheStore();
 
   @override
-  TileCacheStorage get tileCacheStorage => _tileCacheStore;
+  CacheStore get tileCacheStore => _tileCacheStore;
 
   Future<void> dispose() async {
     await _summaryController.close();
@@ -384,7 +386,7 @@ final class MapRepositoryImpl(
 
     switch (netRes) {
       case Ok(:final value):
-        await _applyReportTrustUpdate(pointId, value);
+        await _applyReportTrustUpdate(pointId, value, reportType);
         return Ok(value);
       case Err(:final error):
         if (_isOfflineError(error)) {
@@ -401,6 +403,17 @@ final class MapRepositoryImpl(
             'sync_status': 'pending',
             'created_at_ms': DateTime.now().millisecondsSinceEpoch,
           }, conflictAlgorithm: ConflictAlgorithm.replace);
+          if (_db.isInitialized) {
+            final col = reportType == .confirmWorking
+                ? 'confirmations_count'
+                : 'issues_count';
+            await _db.database.rawUpdate(
+              'UPDATE cached_waste_points '
+              'SET $col = COALESCE($col, 0) + 1 '
+              'WHERE id = ?',
+              [pointId],
+            );
+          }
           await _outbox.enqueue(
             operationType: 'submit_waste_point_report',
             httpMethod: 'POST',
@@ -442,6 +455,9 @@ final class MapRepositoryImpl(
       await _gps.stopTracking();
     }
   }
+
+  @override
+  Stream<bool> get gpsTrackingStateStream => _gps.trackingStateStream;
 
   @override
   Stream<({double lat, double lon, double accuracy})>
@@ -1019,17 +1035,23 @@ final class MapRepositoryImpl(
   Future<void> _applyReportTrustUpdate(
     String pointId,
     WastePointReportCreatedResponse response,
+    ReportType reportType,
   ) async {
     if (!_db.isInitialized) return;
-    await _db.database.update(
-      'cached_waste_points',
-      {
-        'trust_score': response.updatedTrustScore,
-        'status': response.updatedStatus.wireName,
-        'cached_at_ms': DateTime.now().millisecondsSinceEpoch,
-      },
-      where: 'id = ?',
-      whereArgs: [pointId],
+    final col = reportType == .confirmWorking
+        ? 'confirmations_count'
+        : 'issues_count';
+    await _db.database.rawUpdate(
+      'UPDATE cached_waste_points '
+      'SET trust_score = ?, status = ?, '
+      '$col = COALESCE($col, 0) + 1, cached_at_ms = ? '
+      'WHERE id = ?',
+      [
+        response.updatedTrustScore,
+        response.updatedStatus.wireName,
+        DateTime.now().millisecondsSinceEpoch,
+        pointId,
+      ],
     );
   }
 

@@ -236,26 +236,61 @@ final class StatsSqliteDao([SqliteDatabase? db]) {
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final db = _db.database;
     await db.transaction((txn) async {
+      final profileRows = await txn.query(
+        'local_user_profile',
+        columns: ['user_id', 'friend_code'],
+        limit: 1,
+      );
+      final myUserId = profileRows.isNotEmpty
+          ? profileRows.first['user_id'] as String?
+          : null;
+      final myFriendCode = profileRows.isNotEmpty
+          ? profileRows.first['friend_code'] as String?
+          : null;
+
       for (final entry in board.entries) {
+        final isMe =
+            entry.isCurrentUser ||
+            (myUserId != null && entry.userId == myUserId);
+        final fallbackFriendCode =
+            isMe && myFriendCode != null && myFriendCode.isNotEmpty
+            ? myFriendCode
+            : 'ECO-0000-0000';
         final existing = await txn.query(
           'cached_friends_leaderboard',
-          columns: ['friend_code', 'last_nudge_date'],
+          columns: ['friend_code', 'friendship_status', 'last_nudge_date'],
           where: 'friend_user_id = ?',
           whereArgs: [entry.userId],
           limit: 1,
         );
-        final friendCode = existing.isNotEmpty
-            ? (existing.first['friend_code'] as String? ?? '')
-            : '';
-        final lastNudgeDate = existing.isNotEmpty
-            ? existing.first['last_nudge_date'] as String?
-            : null;
+        final String friendCode;
+        final String friendshipStatus;
+        final String lastNudgeDate;
+        if (existing.isNotEmpty) {
+          final row = existing.first;
+          final rawCode = row['friend_code'] as String? ?? '';
+          friendCode = rawCode.isNotEmpty ? rawCode : fallbackFriendCode;
+          final rawStatus = row['friendship_status'] as String? ?? '';
+          friendshipStatus = rawStatus.isNotEmpty ? rawStatus : 'accepted';
+          final rawNudge = row['last_nudge_date'] as String? ?? '';
+          lastNudgeDate = rawNudge.isNotEmpty
+              ? rawNudge
+              : jsonEncode(<String, Object?>{
+                  'direction': isMe ? 'self' : 'accepted',
+                });
+        } else {
+          friendCode = fallbackFriendCode;
+          friendshipStatus = 'accepted';
+          lastNudgeDate = jsonEncode(<String, Object?>{
+            'direction': isMe ? 'self' : 'accepted',
+          });
+        }
         await txn.insert('cached_friends_leaderboard', <String, Object?>{
           'friend_user_id': entry.userId,
           'display_name': entry.displayName,
           'avatar_url': entry.avatarUrl,
           'friend_code': friendCode,
-          'friendship_status': 'accepted',
+          'friendship_status': friendshipStatus,
           'weekly_co2_saved_grams': entry.weeklyCo2SavedGrams,
           'weekly_steps': entry.weeklySteps,
           'current_streak_days': entry.currentStreakDays,

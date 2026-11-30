@@ -27,3 +27,4 @@ CREATE TABLE IF NOT EXISTS tile_cache (
 
 CREATE INDEX IF NOT EXISTS idx_tile_cache_url ON tile_cache (url);
 CREATE INDEX IF NOT EXISTS idx_tile_cache_max_stale ON tile_cache (max_stale_ms);
+CREATE INDEX IF NOT EXISTS idx_tile_cache_response_date ON tile_cache (response_date_ms);

@@ -31,14 +31,16 @@ final class StepSensorBridge({
 
   StreamSubscription<StepCount>? _pedometerSub;
   Timer? _periodicSyncTimer;
+  Future<int?>? _bootCounterLoadFuture;
   int _latestCumulativeSteps = 0;
   int? _previousBootCounter;
   int _latestLiveSteps = 0;
   int _lastAutoQueuedSteps = 0;
   bool _hasBootReading = false;
   bool _bootCounterLoaded = false;
-  bool _hasSyncedYesterdayThisLaunch = false;
+  String? _lastYesterdaySyncLocalDate;
   bool _hasLifecycleObserver = false;
+  bool _isListening = false;
   bool _disposed = false;
 
   SqliteDatabase get _database => db ?? SqliteDatabase.instance;
@@ -100,7 +102,22 @@ final class StepSensorBridge({
     if (_bootCounterLoaded) {
       return _previousBootCounter;
     }
-    _bootCounterLoaded = true;
+    if (_bootCounterLoadFuture case final inflight?) {
+      return await inflight;
+    }
+    final future = _loadPersistedBootCounter();
+    _bootCounterLoadFuture = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_bootCounterLoadFuture, future)) {
+        _bootCounterLoadFuture = null;
+      }
+      _bootCounterLoaded = true;
+    }
+  }
+
+  Future<int?> _loadPersistedBootCounter() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final stored = prefs.getInt(_prevBootPrefsKey);
@@ -153,6 +170,7 @@ final class StepSensorBridge({
     if (_disposed) {
       return;
     }
+    _isListening = true;
     unawaited(_pedometerSub?.cancel());
     unawaited(readPersistedBootCounter());
     _registerLifecycleObserver();
@@ -179,18 +197,30 @@ final class StepSensorBridge({
     }
   }
 
+  Future<void> stopLivePedometer() async {
+    _isListening = false;
+    _periodicSyncTimer?.cancel();
+    _periodicSyncTimer = null;
+    _unregisterLifecycleObserver();
+    await _pedometerSub?.cancel();
+    _pedometerSub = null;
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && !_disposed) {
+    if (state == AppLifecycleState.resumed && !_disposed && _isListening) {
       unawaited(onAppResumed());
     }
   }
 
   Future<void> onAppResumed() async {
-    if (_disposed) {
+    if (_disposed || !_isListening) {
       return;
     }
     await syncFromLocalProfile();
+    if (_disposed || !_isListening) {
+      return;
+    }
     await outboxDispatcher?.onAppResumed();
   }
 
@@ -222,7 +252,13 @@ final class StepSensorBridge({
     int cumulativeBootSteps, {
     void Function(int liveSteps)? onStepUpdate,
   }) async {
+    if (_disposed || !_isListening) {
+      return;
+    }
     await readPersistedBootCounter();
+    if (_disposed || !_isListening) {
+      return;
+    }
     final safeBoot = math.max(0, cumulativeBootSteps);
     final prevBoot = _previousBootCounter;
     _previousBootCounter = safeBoot;
@@ -233,11 +269,17 @@ final class StepSensorBridge({
     final now = DateTime.now();
     final todayIso = _formatLocalDate(now);
     final saved = await _loadSummaryRow(todayIso);
+    if (_disposed || !_isListening) {
+      return;
+    }
     var savedRaw = (saved?['raw_sensor_steps'] as num?)?.toInt() ?? 0;
     var baseline = (saved?['pedometer_boot_baseline'] as num?)?.toInt();
 
     if (baseline == null) {
       final healthSteps = await fetchAuthoritativeDailySteps(now);
+      if (_disposed || !_isListening) {
+        return;
+      }
       savedRaw = math.max(savedRaw, healthSteps);
       baseline = safeBoot - savedRaw;
     } else if (prevBoot != null && prevBoot > 0 && safeBoot < prevBoot) {
@@ -246,7 +288,18 @@ final class StepSensorBridge({
 
     final liveFromPedometer = math.max(0, safeBoot - baseline);
     final rawReconciled = math.max(savedRaw, liveFromPedometer);
-    final cappedSteps = math.min(rawReconciled, Co2Math.maxDailySteps);
+    var cappedSteps = math.min(rawReconciled, Co2Math.maxDailySteps);
+
+    if (_isSustainedCadenceSpike(
+      savedRow: saved,
+      nowMs: now.millisecondsSinceEpoch,
+      candidateSteps: cappedSteps,
+      savedRaw: savedRaw,
+    )) {
+      cappedSteps = savedRaw;
+      baseline = safeBoot - savedRaw;
+    }
+
     _latestLiveSteps = cappedSteps;
 
     await _persistPedometerSummaryUpdate(
@@ -258,6 +311,9 @@ final class StepSensorBridge({
       cappedSteps: cappedSteps,
     );
 
+    if (_disposed || !_isListening) {
+      return;
+    }
     if (!_liveStepsController.isClosed) {
       _liveStepsController.add(cappedSteps);
     }
@@ -359,14 +415,20 @@ final class StepSensorBridge({
       return null;
     }
     final profile = await _readLocalProfileMeta();
-    if (profile == null) {
+    if (_disposed || profile == null) {
       return null;
     }
     final steps = await syncTodaySteps(
       userId: profile.userId,
       strideLengthCm: profile.strideLengthCm,
     );
+    if (_disposed) {
+      return steps;
+    }
     await _syncYesterdayIfNeeded(profile: profile);
+    if (_disposed) {
+      return steps;
+    }
     if (steps > 0) {
       await _enqueueStepsOutboxIfConfigured(
         activityDate: _formatLocalDate(DateTime.now()),
@@ -381,16 +443,19 @@ final class StepSensorBridge({
   Future<void> _syncYesterdayIfNeeded({
     ({String userId, int strideLengthCm})? profile,
   }) async {
-    if (_hasSyncedYesterdayThisLaunch || !_database.isInitialized) {
-      return;
-    }
-    _hasSyncedYesterdayThisLaunch = true;
-    final resolvedProfile = profile ?? await _readLocalProfileMeta();
-    if (resolvedProfile == null) {
-      return;
-    }
-
     final now = DateTime.now();
+    final todayIso = _formatLocalDate(now);
+    if (_disposed ||
+        _lastYesterdaySyncLocalDate == todayIso ||
+        !_database.isInitialized) {
+      return;
+    }
+    final resolvedProfile = profile ?? await _readLocalProfileMeta();
+    if (_disposed || resolvedProfile == null) {
+      return;
+    }
+    _lastYesterdaySyncLocalDate = todayIso;
+
     final startOfTodayMs = DateTime(
       now.year,
       now.month,
@@ -462,17 +527,15 @@ final class StepSensorBridge({
     );
     var effectiveSteps = math.min(reconciledRaw, Co2Math.maxDailySteps);
 
-    final lastSyncedMs = (row?['last_synced_at_ms'] as num?)?.toInt();
-    if (row != null && lastSyncedMs != null) {
-      final dtSec = (now.millisecondsSinceEpoch - lastSyncedMs) / 1000.0;
-      final delta = effectiveSteps - savedRaw;
-      if (dtSec >= 30.0 &&
-          delta > 500 &&
-          delta / dtSec > Co2Math.maxSustainedCadenceSps) {
-        debugPrint(
-          'StepSensorBridge antifraud spike suppressed: delta=$delta dt=${dtSec.toStringAsFixed(1)}s',
-        );
-        effectiveSteps = savedRaw;
+    if (_isSustainedCadenceSpike(
+      savedRow: row,
+      nowMs: now.millisecondsSinceEpoch,
+      candidateSteps: effectiveSteps,
+      savedRaw: savedRaw,
+    )) {
+      effectiveSteps = savedRaw;
+      if (_hasBootReading) {
+        baseline = _latestCumulativeSteps - savedRaw;
       }
     }
 
@@ -631,6 +694,34 @@ final class StepSensorBridge({
     return rows.isEmpty ? null : rows.first;
   }
 
+  static bool _isSustainedCadenceSpike({
+    required Map<String, Object?>? savedRow,
+    required int nowMs,
+    required int candidateSteps,
+    required int savedRaw,
+  }) {
+    if (savedRow == null) {
+      return false;
+    }
+    final prevMs =
+        (savedRow['last_sensor_read_at_ms'] as num?)?.toInt() ??
+        (savedRow['last_synced_at_ms'] as num?)?.toInt();
+    if (prevMs == null) {
+      return false;
+    }
+    final dtSec = (nowMs - prevMs) / 1000.0;
+    final delta = candidateSteps - savedRaw;
+    if (dtSec >= 30.0 &&
+        delta > 500 &&
+        delta / dtSec > Co2Math.maxSustainedCadenceSps) {
+      debugPrint(
+        'StepSensorBridge antifraud spike suppressed: delta=$delta dt=${dtSec.toStringAsFixed(1)}s',
+      );
+      return true;
+    }
+    return false;
+  }
+
   static String _formatLocalDate(DateTime dt) {
     final y = dt.year.toString().padLeft(4, '0');
     final m = dt.month.toString().padLeft(2, '0');
@@ -640,11 +731,7 @@ final class StepSensorBridge({
 
   Future<void> dispose() async {
     _disposed = true;
-    _periodicSyncTimer?.cancel();
-    _periodicSyncTimer = null;
-    _unregisterLifecycleObserver();
-    await _pedometerSub?.cancel();
-    _pedometerSub = null;
+    await stopLivePedometer();
     if (!_liveStepsController.isClosed) {
       await _liveStepsController.close();
     }

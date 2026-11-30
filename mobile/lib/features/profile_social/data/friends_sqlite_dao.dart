@@ -31,16 +31,20 @@ final class FriendsSqliteDao(
     final incoming = <FriendProfileSummary>[];
     final outgoing = <FriendProfileSummary>[];
     for (final row in rows) {
+      final meta = _parseMeta(row['last_nudge_date'] as String?);
+      if (meta.direction == 'self') {
+        continue;
+      }
       final status = FriendshipStatus.fromWire(
         row['friendship_status'] as String?,
       );
-      final meta = _parseMeta(row['last_nudge_date'] as String?);
+      final rawCode = row['friend_code'] as String? ?? '';
       final summary = FriendProfileSummary(
         friendshipId: meta.friendshipId ?? '',
         userId: row['friend_user_id'] as String? ?? '',
         displayName: row['display_name'] as String? ?? 'Друг',
         avatarUrl: row['avatar_url'] as String?,
-        friendCode: row['friend_code'] as String? ?? 'ECO-0000-0000',
+        friendCode: rawCode.isEmpty ? 'ECO-0000-0000' : rawCode,
         status: status,
         currentStreakDays: (row['current_streak_days'] as num?)?.toInt() ?? 0,
         equippedAccessoryCode: row['equipped_accessory_code'] as String?,

@@ -131,6 +131,7 @@ final class const AppDependencies({
       tokenStore,
       outbox,
       gpsService: gpsService,
+      stepBridge: stepBridge,
       pushProvider: pushProvider,
     );
     final friendsRepo = FriendsRepositoryImpl(dioClient, db, outbox);

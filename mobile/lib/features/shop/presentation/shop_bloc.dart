@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:ecotrack_mobile/core/error/app_error.dart';
 import 'package:ecotrack_mobile/core/error/result.dart';
@@ -182,15 +183,40 @@ final class ShopBloc(
     }
   }
 
+  int _maxAvailableForItem(ShopCatalogItem item) {
+    final stock = item.stockQuantity;
+    if (stock == null) {
+      return item.maxPerUserPerDay;
+    }
+    return math.min(item.maxPerUserPerDay, stock);
+  }
+
   void _onItemAdded(ShopItemAddedToCart event, Emitter<ShopState> emit) {
     if (state case final ShopLoaded loaded) {
+      final stock = event.item.stockQuantity;
+      if (stock != null && stock <= 0) {
+        emit(
+          loaded.copyWith(
+            bannerError: AppError.fromCode('SHOP_ITEM_OUT_OF_STOCK'),
+          ),
+        );
+        return;
+      }
+      final maxAllowed = _maxAvailableForItem(event.item);
+      if (maxAllowed <= 0) {
+        emit(
+          loaded.copyWith(
+            bannerError: AppError.fromCode('SHOP_ITEM_OUT_OF_STOCK'),
+          ),
+        );
+        return;
+      }
       final updatedCart = [...loaded.cart];
       final existingIdx = updatedCart.indexWhere(
         (l) => l.item.id == event.item.id,
       );
       if (existingIdx >= 0) {
         final currentLine = updatedCart[existingIdx];
-        final maxAllowed = event.item.maxPerUserPerDay;
         final nextQty = (currentLine.quantity + 1).clamp(1, maxAllowed);
         updatedCart[existingIdx] = CartLine(
           item: currentLine.item,
@@ -218,12 +244,15 @@ final class ShopBloc(
         if (line.item.id != event.itemId) {
           updatedCart.add(line);
         } else if (event.quantity > 0) {
-          updatedCart.add(
-            CartLine(
-              item: line.item,
-              quantity: event.quantity.clamp(1, line.item.maxPerUserPerDay),
-            ),
-          );
+          final maxAllowed = _maxAvailableForItem(line.item);
+          if (maxAllowed > 0) {
+            updatedCart.add(
+              CartLine(
+                item: line.item,
+                quantity: event.quantity.clamp(1, maxAllowed),
+              ),
+            );
+          }
         }
       }
       emit(loaded.copyWith(cart: updatedCart));
@@ -256,24 +285,32 @@ final class ShopBloc(
           .map((l) => (shopItemId: l.item.id, quantity: l.quantity))
           .toList();
       final res = await _shopRepo.createOrder(orderLines);
+      if (isClosed) return;
 
-      if (state case final ShopLoaded current) {
-        switch (res) {
-          case Ok(:final value):
-            unawaited(_profileRepo.getProfile(forceRefresh: true));
+      switch (res) {
+        case Ok(:final value):
+          await _profileRepo.getProfile(forceRefresh: true);
+          final catalogRes = await _shopRepo.getCatalog();
+          final ledgerRes = await _shopRepo.getPointLedger();
+          if (isClosed) return;
+          if (state case final ShopLoaded current) {
             emit(
               current.copyWith(
                 isCheckingOut: false,
                 cart: const [],
+                catalog: catalogRes.valueOrNull ?? current.catalog,
                 orders: [value, ...current.orders],
+                ledger: ledgerRes.valueOrNull ?? current.ledger,
                 pointsBalance: value.remainingPointsBalance,
                 feedbackMessage:
                     'Заказ оформлен! Списано ${value.totalPoints} ★',
               ),
             );
-          case Err(:final error):
+          }
+        case Err(:final error):
+          if (state case final ShopLoaded current) {
             emit(current.copyWith(isCheckingOut: false, bannerError: error));
-        }
+          }
       }
     }
   }

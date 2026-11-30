@@ -179,6 +179,7 @@ final class _EcoTrackAppState()
           deps.authRepository,
           deps.profileRepository,
           onSessionActivated: () => _onSessionActivated(deps),
+          onSessionPaused: () => _onSessionPaused(deps),
           onSessionCleared: () => _onSessionCleared(deps),
         );
 
@@ -257,9 +258,22 @@ final class _EcoTrackAppState()
     return Future<void>.value();
   }
 
+  Future<void> _onSessionPaused(AppDependencies deps) async {
+    deps.outboxDispatcher.pauseForGate();
+    await deps.stepSensorBridge.stopLivePedometer();
+    await deps.gpsForegroundService.stopTracking(
+      flushPending: false,
+      syncStepsOnStop: false,
+    );
+  }
+
   Future<void> _onSessionCleared(AppDependencies deps) async {
+    await deps.stepSensorBridge.stopLivePedometer();
     deps.outboxDispatcher.stopWorker();
-    await deps.gpsForegroundService.stopTracking();
+    await deps.gpsForegroundService.stopTracking(
+      flushPending: false,
+      syncStepsOnStop: false,
+    );
   }
 
   @override
@@ -332,6 +346,8 @@ final class _EcoTrackAppState()
             create: (_) => ProfileSettingsCubit(
               deps.profileRepository,
               deps.authRepository,
+              onLogoutRequested: () async =>
+                  _authBloc.add(const AuthLogoutRequested()),
               onLocalSessionCleared: () async =>
                   _authBloc.add(const AuthExternalLogoutObserved()),
             ),

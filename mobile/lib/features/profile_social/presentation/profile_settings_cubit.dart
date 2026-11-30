@@ -51,6 +51,7 @@ final class ProfileSettingsCubit(
   final ProfileRepository _profileRepo,
   final AuthRepository _authRepo, {
   final Future<void> Function()? onLocalSessionCleared,
+  final Future<void> Function()? onLogoutRequested,
 }) extends Cubit<ProfileSettingsState> {
   this : super(const ProfileSettingsLoading()) {
     _profileSub = _profileRepo.watchUserProfile().listen(_onProfileBroadcast);
@@ -65,7 +66,34 @@ final class ProfileSettingsCubit(
       return;
     }
     if (state case final ProfileSettingsLoaded loaded) {
+      final rewardsChanged =
+          profile.pointsBalance != loaded.profile.pointsBalance ||
+          profile.lifetimePointsEarned != loaded.profile.lifetimePointsEarned ||
+          profile.mascot.equippedAccessoryCode !=
+              loaded.profile.mascot.equippedAccessoryCode ||
+          profile.mascot.unlockedAccessoryCodes.length !=
+              loaded.profile.mascot.unlockedAccessoryCodes.length;
       emit(loaded.copyWith(profile: profile));
+      if (rewardsChanged) {
+        unawaited(_refreshRewardsAfterProfileChange(profile));
+      }
+    }
+  }
+
+  Future<void> _refreshRewardsAfterProfileChange(UserProfile profile) async {
+    final badgesRes = await _profileRepo.listBadges();
+    final accessoriesRes = await _profileRepo.listMascotAccessories();
+    if (isClosed) {
+      return;
+    }
+    if (state case final ProfileSettingsLoaded current) {
+      emit(
+        current.copyWith(
+          profile: current.profile.id == profile.id ? current.profile : profile,
+          badges: badgesRes.valueOrNull ?? current.badges,
+          accessories: accessoriesRes.valueOrNull ?? current.accessories,
+        ),
+      );
     }
   }
 
@@ -276,7 +304,13 @@ final class ProfileSettingsCubit(
     }
   }
 
-  Future<void> logout() => _authRepo.logout();
+  Future<void> logout() async {
+    if (onLogoutRequested case final handler?) {
+      await handler();
+      return;
+    }
+    await _authRepo.logout();
+  }
 
   void clearError() {
     if (state case final ProfileSettingsLoaded loaded) {

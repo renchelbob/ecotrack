@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:dio_cache_interceptor/dio_cache_interceptor.dart';
+import 'package:ecotrack_mobile/core/cache/tile_cache_store_provider.dart';
 import 'package:ecotrack_mobile/core/error/app_error.dart';
 import 'package:ecotrack_mobile/core/error/result.dart';
 import 'package:ecotrack_mobile/features/map_activity/domain/map_models.dart';
@@ -73,6 +75,9 @@ final class const _MapSummaryObserved(final DailyActivitySummary summary)
     extends MapActivityEvent;
 
 final class const _MapProfileObserved(final UserProfile profile)
+    extends MapActivityEvent;
+
+final class const _MapGpsTrackingChanged(final bool isEnabled)
     extends MapActivityEvent;
 
 sealed class const MapActivityState();
@@ -190,16 +195,18 @@ final class MapActivityBloc(
     on<_MapPositionObserved>(_onPositionObserved);
     on<_MapSummaryObserved>(_onSummaryObserved);
     on<_MapProfileObserved>(_onProfileObserved);
+    on<_MapGpsTrackingChanged>(_onGpsTrackingChanged);
   }
 
   StreamSubscription<({double lat, double lon, double accuracy})>? _posSub;
   StreamSubscription<DailyActivitySummary>? _summarySub;
   StreamSubscription<UserProfile>? _profileSub;
+  StreamSubscription<bool>? _gpsStateSub;
   ({double minLat, double minLon, double maxLat, double maxLon, int zoom})?
   _lastBbox;
 
-  TileCacheStorage? get tileCacheStorage => switch (_mapRepo) {
-    final TileCacheStorageProvider provider => provider.tileCacheStorage,
+  CacheStore? get tileCacheStore => switch (_mapRepo) {
+    final TileCacheStoreProvider provider => provider.tileCacheStore,
     _ => null,
   };
 
@@ -265,6 +272,7 @@ final class MapActivityBloc(
     await _posSub?.cancel();
     await _summarySub?.cancel();
     await _profileSub?.cancel();
+    await _gpsStateSub?.cancel();
     _posSub = _mapRepo.currentPositionStream.listen(
       (pos) => add(_MapPositionObserved(pos)),
     );
@@ -273,6 +281,9 @@ final class MapActivityBloc(
         .listen((s) => add(_MapSummaryObserved(s)));
     _profileSub = _profileRepo.watchUserProfile().listen(
       (p) => add(_MapProfileObserved(p)),
+    );
+    _gpsStateSub = _mapRepo.gpsTrackingStateStream.listen(
+      (isEnabled) => add(_MapGpsTrackingChanged(isEnabled)),
     );
   }
 
@@ -629,7 +640,67 @@ final class MapActivityBloc(
               ),
             );
           case Err(:final error):
-            emit(current.copyWith(isSubmitting: false, bannerError: error));
+            final isOfflineQueued =
+                error.clientAction == .queueRetry ||
+                error.httpStatus == 0 ||
+                error.httpStatus == 503;
+            if (!isOfflineQueued) {
+              emit(current.copyWith(isSubmitting: false, bannerError: error));
+              return;
+            }
+            final isConfirmation = event.reportType == .confirmWorking;
+            final updatedPts = current.wasteView.points
+                .map(
+                  (p) => p.id == event.pointId
+                      ? WastePointMapItem(
+                          id: p.id,
+                          title: p.title,
+                          addressText: p.addressText,
+                          acceptedFractions: p.acceptedFractions,
+                          lat: p.lat,
+                          lon: p.lon,
+                          status: p.status,
+                          trustScore: p.trustScore,
+                          confirmationsCount:
+                              p.confirmationsCount + (isConfirmation ? 1 : 0),
+                          issuesCount: p.issuesCount + (isConfirmation ? 0 : 1),
+                        )
+                      : p,
+                )
+                .toList();
+            final sel = current.wasteView.selectedPoint;
+            final updatedSelected = sel != null && sel.id == event.pointId
+                ? WastePointDetail(
+                    id: sel.id,
+                    title: sel.title,
+                    addressText: sel.addressText,
+                    operatorName: sel.operatorName,
+                    openingHours: sel.openingHours,
+                    acceptedFractions: sel.acceptedFractions,
+                    lat: sel.lat,
+                    lon: sel.lon,
+                    status: sel.status,
+                    trustScore: sel.trustScore,
+                    confirmationsCount:
+                        sel.confirmationsCount + (isConfirmation ? 1 : 0),
+                    issuesCount: sel.issuesCount + (isConfirmation ? 0 : 1),
+                    attributionText: sel.attributionText,
+                    lastVerifiedAt: sel.lastVerifiedAt,
+                    sources: sel.sources,
+                    recentReports: sel.recentReports,
+                    updatedAt: sel.updatedAt,
+                  )
+                : sel;
+            emit(
+              current.copyWith(
+                isSubmitting: false,
+                wasteView: current.wasteView.copyWith(
+                  points: updatedPts,
+                  selectedPoint: updatedSelected,
+                ),
+                bannerError: error,
+              ),
+            );
         }
       }
     }
@@ -746,6 +817,21 @@ final class MapActivityBloc(
     }
   }
 
+  void _onGpsTrackingChanged(
+    _MapGpsTrackingChanged event,
+    Emitter<MapActivityState> emit,
+  ) {
+    if (state case final MapActivityReady ready) {
+      if (ready.routeView.isGpsEnabled != event.isEnabled) {
+        emit(
+          ready.copyWith(
+            routeView: ready.routeView.copyWith(isGpsEnabled: event.isEnabled),
+          ),
+        );
+      }
+    }
+  }
+
   ({double minLat, double minLon, double maxLat, double maxLon, int zoom})
   _defaultBboxForPosition(({double lat, double lon, double accuracy})? pos) {
     final centerLat = pos?.lat ?? 58.6035;
@@ -772,6 +858,7 @@ final class MapActivityBloc(
     await _posSub?.cancel();
     await _summarySub?.cancel();
     await _profileSub?.cancel();
+    await _gpsStateSub?.cancel();
     await super.close();
   }
 }

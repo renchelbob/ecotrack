@@ -490,6 +490,9 @@ final class _BenchmarkMapRepo(final SqliteDatabase _db)
   get currentPositionStream => const Stream.empty();
 
   @override
+  Stream<bool> get gpsTrackingStateStream => const Stream.empty();
+
+  @override
   Future<({double lat, double lon, double accuracy})?>
   getLastKnownOrCurrentPosition() async =>
       (lat: 58.6035, lon: 49.6680, accuracy: 6.0);
