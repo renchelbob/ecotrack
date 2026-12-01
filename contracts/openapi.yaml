@@ -810,6 +810,8 @@ paths:
           $ref: '#/components/responses/UnauthorizedError'
         '403':
           $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
         '409':
           $ref: '#/components/responses/ConflictError'
         '422':
@@ -1602,9 +1604,20 @@ components:
         policy_version:
           type: string
           default: "1.0.0-2026"
+          minLength: 1
           maxLength: 32
         consent_scope:
           $ref: '#/components/schemas/ConsentScopeObject'
+        device_id:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: VK ID SDK v2 callback device_id (required when provider is vk)
+        state:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: VK ID SDK v2 OAuth callback state echoed by provider (required when provider is vk)
 
     TokenRefreshRequest:
       type: object
