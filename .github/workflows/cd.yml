@@ -64,70 +64,33 @@ jobs:
           context: ./backend
           target: migrations
           push: true
-          tags: ghcr.io/renchelbob/ecotrack-migrate:sha-${{ github.sha }}
+          tags: |
+            ghcr.io/renchelbob/ecotrack-migrate:staging
+            ghcr.io/renchelbob/ecotrack-migrate:sha-${{ github.sha }}
 
       - name: Run deployment readiness smoke check
         run: |
+          python scripts/check_runtime_image.py ghcr.io/renchelbob/ecotrack-api:staging
           docker run --rm --network host -v "$PWD/contracts:/contracts:ro" \
             -e DATABASE_URL=postgresql://ecotrack:staging_smoke_password@127.0.0.1:5432/ecotrack \
             ghcr.io/renchelbob/ecotrack-migrate:sha-${{ github.sha }}
-          docker run --rm ghcr.io/renchelbob/ecotrack-api:staging \
-            python -c "import fastapi, asyncpg, pydantic, jwt, icontract; print('staging-runtime-ready')"
+          docker run --rm -d --name ecotrack-staging-smoke --network host \
+            -v "$PWD/contracts/error_catalog.json:/app/contracts/error_catalog.json:ro" \
+            -e DATABASE_URL=postgresql://ecotrack:staging_smoke_password@127.0.0.1:5432/ecotrack \
+            ghcr.io/renchelbob/ecotrack-api:staging \
+            uvicorn app.main:app --host 127.0.0.1 --port 18000
+          trap 'docker logs ecotrack-staging-smoke; docker stop ecotrack-staging-smoke' EXIT
+          curl --retry 15 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1:18000/healthz
+          curl -fsS http://127.0.0.1:18000/readyz | jq -e '.postgis_version | startswith("3.5")'
 
       - name: Prepare staging deploy bundle
         run: |
           mkdir -p /tmp/staging-bundle/contracts
           cp contracts/schema.sql contracts/openapi.yaml contracts/error_catalog.json /tmp/staging-bundle/contracts/
           cp .env.example /tmp/staging-bundle/.env.example
-          cat << 'EOF' > /tmp/staging-bundle/docker-compose.deploy.yml
-          name: ecotrack-staging
-          services:
-            db:
-              image: postgis/postgis:17-3.5-alpine
-              restart: unless-stopped
-              environment:
-                POSTGRES_USER: ${POSTGRES_USER:-ecotrack}
-                POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ecotrack_dev_password_2026}
-                POSTGRES_DB: ${POSTGRES_DB:-ecotrack}
-                TZ: Europe/Moscow
-              ports:
-                - "127.0.0.1:5432:5432"
-              volumes:
-                - ecotrack_pgdata:/var/lib/postgresql/data
-              healthcheck:
-                test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-ecotrack} -d ${POSTGRES_DB:-ecotrack}"]
-                interval: 5s
-                timeout: 3s
-                retries: 10
-            migrate:
-              image: ghcr.io/renchelbob/ecotrack-migrate:__IMAGE_TAG__
-              restart: "no"
-              env_file: .env
-              environment:
-                DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://ecotrack:ecotrack_dev_password_2026@db:5432/ecotrack}
-              volumes:
-                - ./contracts:/contracts:ro
-              depends_on:
-                db:
-                  condition: service_healthy
-            api:
-              image: ghcr.io/renchelbob/ecotrack-api:__IMAGE_TAG__
-              restart: unless-stopped
-              env_file:
-                - .env
-              environment:
-                DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://ecotrack:ecotrack_dev_password_2026@db:5432/ecotrack}
-              ports:
-                - "${API_BIND_HOST:-127.0.0.1}:8000:8000"
-              volumes:
-                - ./contracts/error_catalog.json:/app/contracts/error_catalog.json:ro
-              depends_on:
-                migrate:
-                  condition: service_completed_successfully
-          volumes:
-            ecotrack_pgdata:
-          EOF
-          sed -i "s/__IMAGE_TAG__/sha-$GITHUB_SHA/g" /tmp/staging-bundle/docker-compose.deploy.yml
+          sed -e "s/__IMAGE_TAG__/sha-$GITHUB_SHA/g" -e 's/__DEPLOY_ENV__/staging/g' \
+              -e 's|__BRIDGE_SUBNET__|172.30.237.0/28|g' -e 's/__BRIDGE_GATEWAY__/172.30.237.1/g' \
+              scripts/devops/docker-compose.deploy.yml > /tmp/staging-bundle/docker-compose.deploy.yml
 
       - name: Upload staging deploy bundle artifact
         uses: actions/upload-artifact@v4
@@ -181,54 +144,9 @@ jobs:
           mkdir -p /tmp/release-bundle/contracts
           cp contracts/schema.sql contracts/openapi.yaml contracts/error_catalog.json /tmp/release-bundle/contracts/
           cp .env.example CHANGELOG.md /tmp/release-bundle/
-          cat << EOF > /tmp/release-bundle/docker-compose.deploy.yml
-          name: ecotrack-prod
-          services:
-            db:
-              image: postgis/postgis:17-3.5-alpine
-              restart: unless-stopped
-              environment:
-                POSTGRES_USER: \${POSTGRES_USER:-ecotrack}
-                POSTGRES_PASSWORD: \${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
-                POSTGRES_DB: \${POSTGRES_DB:-ecotrack}
-                TZ: Europe/Moscow
-              ports:
-                - "127.0.0.1:5432:5432"
-              volumes:
-                - ecotrack_pgdata:/var/lib/postgresql/data
-              healthcheck:
-                test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \${POSTGRES_USER:-ecotrack} -d \${POSTGRES_DB:-ecotrack}"]
-                interval: 5s
-                timeout: 3s
-                retries: 10
-            migrate:
-              image: ghcr.io/renchelbob/ecotrack-migrate:${RELEASE_TAG}
-              restart: "no"
-              env_file: .env
-              environment:
-                DATABASE_URL: \${COMPOSE_DATABASE_URL:?COMPOSE_DATABASE_URL is required}
-              volumes:
-                - ./contracts:/contracts:ro
-              depends_on:
-                db:
-                  condition: service_healthy
-            api:
-              image: ghcr.io/renchelbob/ecotrack-api:${RELEASE_TAG}
-              restart: unless-stopped
-              env_file:
-                - .env
-              environment:
-                DATABASE_URL: \${COMPOSE_DATABASE_URL:?COMPOSE_DATABASE_URL is required}
-              ports:
-                - "\${API_BIND_HOST:-127.0.0.1}:8000:8000"
-              volumes:
-                - ./contracts/error_catalog.json:/app/contracts/error_catalog.json:ro
-              depends_on:
-                migrate:
-                  condition: service_completed_successfully
-          volumes:
-            ecotrack_pgdata:
-          EOF
+          sed -e "s/__IMAGE_TAG__/$RELEASE_TAG/g" -e 's/__DEPLOY_ENV__/production/g' \
+              -e 's|__BRIDGE_SUBNET__|172.30.238.0/28|g' -e 's/__BRIDGE_GATEWAY__/172.30.238.1/g' \
+              scripts/devops/docker-compose.deploy.yml > /tmp/release-bundle/docker-compose.deploy.yml
           tar -czf "/tmp/ecotrack-${RELEASE_TAG}-deploy-bundle.tar.gz" -C /tmp/release-bundle .
 
       - name: Create or update GitHub Release

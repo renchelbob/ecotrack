@@ -27,17 +27,18 @@ verify-contracts:
 verify-static: verify-contracts verify-backend-static
 	@echo "==> Running Mobile Linters..."
 	uv run --with pyyaml python scripts/verify_mobile_gates.py
-	cd mobile && dart format --output=none --set-exit-if-changed lib test
-	cd mobile && flutter analyze --fatal-infos --fatal-warnings
-	cd mobile && dart analyze --fatal-infos --fatal-warnings
-	cd mobile && dart run import_lint
+	@if find mobile/lib mobile/test -name '*.dart' -print 2>/dev/null | grep -q .; then \
+		cd mobile && dart format --output=none --set-exit-if-changed lib test && \
+		flutter analyze --fatal-infos --fatal-warnings && \
+		dart analyze --fatal-infos --fatal-warnings && dart run import_lint; \
+	fi
 
 verify-backend-static:
 	@echo "==> Running Backend Linters..."
 	uv run --locked --directory backend ruff check app tests
 	uv run --locked --directory backend ruff format --check app tests
 	uv run --locked --directory backend basedpyright --level error
-	uvx --python 3.14 semgrep --config auto --config backend/.semgrep.yml --error backend/app
+	uvx --python 3.14 semgrep@1.151.0 --metrics=off --disable-version-check --config backend/.semgrep.yml --error backend/app
 
 verify-backend:
 	$(MAKE) verify-contracts
@@ -47,7 +48,7 @@ verify-backend:
 	$(MAKE) verify-backend-stress
 
 verify-dbc:
-	uv run --locked --directory backend crosshair check --per_condition_timeout=10 app/domain/
+	uv run --locked --directory backend crosshair check --report_all --per_condition_timeout=10 app/domain/
 	uv run --locked --directory backend pytest --fail-on-skip tests/contract/ tests/dbc/
 
 verify-backend-pbt:

@@ -28,8 +28,7 @@ class RateLimitMiddleware:
         bucket = self.buckets.get(key)
         if bucket is None:
             if len(self.buckets) >= MAX_BUCKETS:
-                oldest_bucket = next(iter(self.buckets.values()))
-                return max(1, ceil(oldest_bucket[-1] - cutoff))
+                self.buckets.popitem(last=False)
             bucket = deque[float]()
             self.buckets[key] = bucket
         while bucket and bucket[0] <= cutoff:

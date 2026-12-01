@@ -38,20 +38,23 @@ class VehicleEmissions:
 
 
 def _valid_consumption(consumption_per_100km: Decimal) -> bool:
-    return consumption_per_100km.is_finite() and 0 < consumption_per_100km <= 50
+    return consumption_per_100km.is_finite() and Decimal("0.01") <= consumption_per_100km <= 50
 
 
-def _nonnegative_factors(result: VehicleEmissions) -> bool:
-    return result.grams_per_km >= 0 and result.grams_per_meter >= 0
+def _consistent_factors(result: VehicleEmissions) -> bool:
+    return (
+        result.grams_per_km > 0
+        and result.grams_per_meter > 0
+        and result.grams_per_km == result.grams_per_meter * 1000
+    )
 
 
 @icontract.require(_valid_consumption)
-@icontract.ensure(_nonnegative_factors)
+@icontract.ensure(_consistent_factors)
 def calculate_vehicle_emissions(fuel: FuelType, consumption_per_100km: Decimal) -> VehicleEmissions:
     grams_per_100km = consumption_per_100km * FUEL_GRAMS_PER_UNIT[fuel]
+    grams_per_km = grams_per_100km.scaleb(-2).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     return VehicleEmissions(
-        grams_per_km=grams_per_100km.scaleb(-2).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
-        grams_per_meter=grams_per_100km.scaleb(-5).quantize(
-            Decimal("0.00001"), rounding=ROUND_HALF_UP
-        ),
+        grams_per_km=grams_per_km,
+        grams_per_meter=grams_per_km.scaleb(-3),
     )

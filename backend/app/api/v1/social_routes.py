@@ -2,7 +2,7 @@ from fastapi import APIRouter
 
 from app.api.dependencies import AuthUser, Db, MutationKey
 from app.api.errors import ErrorResponse
-from app.api.v1 import API_PREFIX
+from app.api.v1 import API_PREFIX, RATE_LIMIT_RESPONSE
 from app.api.v1.auth_models import UserProfileResponse
 from app.api.v1.social_models import (
     BadgesListResponse,
@@ -11,8 +11,9 @@ from app.api.v1.social_models import (
     SharedForestChallengeResponse,
 )
 from app.application import social_service
+from app.infrastructure.db.idempotency import replay_mutation
 
-router = APIRouter(prefix=API_PREFIX)
+router = APIRouter(prefix=API_PREFIX, responses=RATE_LIMIT_RESPONSE)
 ACCESS_ERRORS: dict[int | str, dict[str, type[ErrorResponse]]] = {
     401: {"model": ErrorResponse},
     403: {"model": ErrorResponse},
@@ -43,13 +44,22 @@ async def inventory(principal: AuthUser, connection: Db) -> MascotInventoryRespo
     "/users/me/mascot/accessory",
     tags=["Profile & Vehicles"],
     operation_id="equipMascotAccessory",
-    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 404)},
+    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 404, 409)},
 )
 async def equip(
-    body: EquipMascotAccessoryRequest, _key: MutationKey, principal: AuthUser, connection: Db
+    body: EquipMascotAccessoryRequest, key: MutationKey, principal: AuthUser, connection: Db
 ) -> UserProfileResponse:
-    return await social_service.equip_accessory(
-        connection, principal.user_id, body.accessory_code, session_id=principal.session_id
+    return await replay_mutation(
+        connection,
+        scope=str(principal.user_id),
+        key=key,
+        operation="equipMascotAccessory",
+        payload=body.model_dump(mode="json"),
+        execute=lambda: social_service.equip_accessory(
+            connection, principal.user_id, body.accessory_code, session_id=principal.session_id
+        ),
+        model=UserProfileResponse,
+        user_id=principal.user_id,
     )
 
 

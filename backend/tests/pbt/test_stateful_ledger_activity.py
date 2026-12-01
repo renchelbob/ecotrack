@@ -74,9 +74,7 @@ class LedgerActivityMachine(RuleBasedStateMachine):
             second = await sync_steps(self.connection, self.user, key, body)
             self.max_steps[day] = max(self.max_steps.get(day, 0), steps)
             assert first.validated_steps == self.max_steps[day]
-            assert second.validated_steps == first.validated_steps
-            assert second.points_delta_applied == 0
-            assert second.points_balance == first.points_balance
+            assert second == first
 
         self.runner.run(submit_twice())
 

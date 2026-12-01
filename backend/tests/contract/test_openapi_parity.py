@@ -7,7 +7,7 @@ from app.main import app
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 
 
-def test_all_contract_operations_are_registered_with_expected_success_status() -> None:
+def test_all_contract_operations_are_registered_with_expected_statuses() -> None:
     path = Path(__file__).resolve().parents[3] / "contracts" / "openapi.yaml"
     contract = yaml.safe_load(path.read_text(encoding="utf-8"))
     actual = app.openapi()["paths"]
@@ -24,5 +24,4 @@ def test_all_contract_operations_are_registered_with_expected_success_status() -
     for (path, method), spec in expected_operations.items():
         operation = actual[path][method]
         assert operation["operationId"] == spec["operationId"]
-        success = {key for key in spec["responses"] if key.startswith("2")}
-        assert success <= operation["responses"].keys()
+        assert operation["responses"].keys() == spec["responses"].keys()

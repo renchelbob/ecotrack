@@ -51,13 +51,21 @@ def _valid_stride(stride_length_cm: int) -> bool:
     return 40 <= stride_length_cm <= 120
 
 
-def _nonnegative_emissions(result: DailyEmissions) -> bool:
-    return result.total_grams >= 0
+def _consistent_emissions(segments: tuple[SegmentEmission, ...], result: DailyEmissions) -> bool:
+    return (
+        result.step_distance_m >= 0
+        and result.allocated_distance_m >= 0
+        and result.unallocated_distance_m
+        == max(0, result.step_distance_m - result.allocated_distance_m)
+        and result.auto_grams >= 0
+        and result.allocated_grams >= 0
+        and result.is_auto_calculated == (len(segments) == 0)
+    )
 
 
 @icontract.require(_valid_steps)
 @icontract.require(_valid_stride)
-@icontract.ensure(_nonnegative_emissions)
+@icontract.ensure(_consistent_emissions)
 def calculate_daily_emissions(
     validated_steps: int,
     stride_length_cm: int,
@@ -84,8 +92,8 @@ def _valid_already_awarded(already_awarded: int) -> bool:
     return 0 <= already_awarded <= 1_000
 
 
-def _valid_step_reward(result: int) -> bool:
-    return 0 <= result <= 1_000
+def _valid_step_reward(validated_steps: int, already_awarded: int, result: int) -> bool:
+    return result == max(0, validated_steps // 100 - already_awarded)
 
 
 @icontract.require(_valid_steps)

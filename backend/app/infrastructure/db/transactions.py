@@ -6,6 +6,11 @@ import asyncpg
 from app.api.errors import CatalogException
 
 
+async def lock_cross_user_mutations(connection: asyncpg.Connection) -> None:
+    # Forest payouts and erasure can touch several users. Enter before locking any user rows.
+    await connection.execute("SELECT pg_advisory_xact_lock(431512, 1)")
+
+
 def retry_deadlock[**P, T](operation: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]:
     # The operation owns its transaction, so each attempt starts after a rollback.
     @wraps(operation)

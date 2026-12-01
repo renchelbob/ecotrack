@@ -1,7 +1,9 @@
 import argparse
 import asyncio
 import hmac
+import os
 from datetime import UTC
+from secrets import randbits
 
 import asyncpg
 
@@ -12,6 +14,7 @@ from app.application.account_service import (
     purge_account_rows,
 )
 from app.config import load_settings
+from app.infrastructure.db.transactions import lock_cross_user_mutations
 
 _RECEIPTS = """
 SELECT id, anonymized_user_hash, deletion_reason, requested_at, purged_at, verification_signature
@@ -20,13 +23,13 @@ FROM fz152_account_deletion_log ORDER BY purged_at, id
 
 
 async def reconcile(source: asyncpg.Connection, target: asyncpg.Connection, secret: bytes) -> int:
-    # Both connections point to the same server. Reject reconciling in place.
-    if await source.fetchval("SELECT current_database()") == await target.fetchval(
-        "SELECT current_database()"
-    ):
-        raise RuntimeError("Restore target must be isolated from the authoritative database")
-
     async with source.transaction(), target.transaction():
+        # Advisory locks are scoped to a database on a server, regardless of hostname aliases.
+        probe = randbits(63)
+        await source.execute("SELECT pg_advisory_xact_lock($1)", probe)
+        if not await target.fetchval("SELECT pg_try_advisory_xact_lock($1)", probe):
+            raise RuntimeError("Restore target must be isolated from the authoritative database")
+        await lock_cross_user_mutations(target)
         await source.execute("LOCK TABLE fz152_account_deletion_log IN SHARE MODE")
         source_receipts = await source.fetch(_RECEIPTS)
         target_receipts = {row["id"]: row for row in await target.fetch(_RECEIPTS)}
@@ -69,7 +72,8 @@ async def _main(target_db: str) -> None:
     secret = deletion_secret(settings)
     source = await asyncpg.connect(settings.database_url)
     try:
-        target = await asyncpg.connect(settings.database_url, database=target_db)
+        target_url = os.getenv("RESTORE_TARGET_DATABASE_URL", settings.database_url)
+        target = await asyncpg.connect(target_url, database=target_db)
         try:
             removed = await reconcile(source, target, secret)
         finally:

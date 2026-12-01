@@ -33,7 +33,7 @@ from app.infrastructure.db.repositories.track_repo import (
     route_context,
 )
 from app.infrastructure.db.repositories.user_repo import load_points_balance, lock_user
-from app.infrastructure.db.transactions import retry_deadlock
+from app.infrastructure.db.transactions import lock_cross_user_mutations, retry_deadlock
 
 
 def _local_today(user: asyncpg.Record) -> date:
@@ -56,7 +56,7 @@ async def ingest_track(
         if key is not None:
             await wait_for_in_flight_key(connection, key)
         await lock_user(connection, user_id, session_id=session_id)
-        user = await route_context(connection, user_id, body.activity_date)
+        user = await route_context(connection, user_id)
         assert_activity_access(user)
         if not user["gps_scope"]:
             raise CatalogException("FZ152_GEOLOCATION_CONSENT_MISSING")
@@ -143,7 +143,7 @@ async def read_activity(
     connection: asyncpg.Connection, user_id: UUID, activity_date: date
 ) -> DailyActivityDetailResponse:
     async with connection.transaction(isolation="repeatable_read", readonly=True):
-        user = await route_context(connection, user_id, activity_date)
+        user = await route_context(connection, user_id)
         assert_activity_access(user)
         summary, track = await _activity_rows(connection, user_id, activity_date)
         return await _details(connection, user, summary, track)
@@ -186,10 +186,19 @@ async def _reload_summary(
     if updated is None:
         raise CatalogException("DAILY_ACTIVITY_NOT_FOUND")
     delta = updated["total_co2_saved_grams"] - summary["total_co2_saved_grams"]
-    streak, freezes, active_date = streak_after_activity(
-        user, summary["activity_date"], updated["validated_steps"], updated["total_co2_saved_grams"]
+    streak, freezes, active_date = await streak_after_activity(
+        connection,
+        user,
+        summary["activity_date"],
+        updated["validated_steps"],
+        updated["total_co2_saved_grams"],
+        local_today=_local_today(user),
     )
-    if delta or active_date != user["last_active_local_date"]:
+    if delta or (streak, freezes, active_date) != (
+        user["current_streak_days"],
+        user["streak_freeze_count"],
+        user["last_active_local_date"],
+    ):
         await connection.execute(
             """
             UPDATE users
@@ -215,8 +224,9 @@ async def _reload_summary(
 async def _lock_edit_context(
     connection: asyncpg.Connection, user_id: UUID, activity_date: date, session_id: UUID | None
 ) -> tuple[asyncpg.Record, asyncpg.Record, asyncpg.Record | None]:
+    await lock_cross_user_mutations(connection)
     await lock_user(connection, user_id, session_id=session_id)
-    user = await route_context(connection, user_id, activity_date)
+    user = await route_context(connection, user_id)
     assert_activity_access(user)
     if not _editable(user, activity_date):
         raise CatalogException("EDIT_WINDOW_EXPIRED")

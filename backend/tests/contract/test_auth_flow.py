@@ -122,11 +122,15 @@ def oauth_client(
 
 
 def exchange(
-    client: TestClient, code: str = "provider-code", provider: str = "yandex"
+    client: TestClient,
+    code: str = "provider-code",
+    provider: str = "yandex",
+    *,
+    key: str | None = None,
 ) -> dict[str, object]:
     response = client.post(
         "/api/v1/auth/oauth/exchange",
-        headers={"Idempotency-Key": str(uuid7())},
+        headers={"Idempotency-Key": key or str(uuid7())},
         json={
             "provider": provider,
             "authorization_code": code,
@@ -143,6 +147,74 @@ def exchange(
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def test_oauth_exchange_replays_without_redeeming_code(
+    oauth_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = str(uuid7())
+    response = exchange(oauth_client, key=key)
+
+    async def redeemed(_settings: Settings, _code: str, _verifier: str) -> OAuthIdentity:
+        pytest.fail("The original exchange already redeemed the authorization code")
+
+    monkeypatch.setattr(auth_routes, "exchange_yandex_code", redeemed)
+    assert exchange(oauth_client, key=key) == response
+
+
+def test_profile_replay_preserves_a_newer_change(oauth_client: TestClient) -> None:
+    session = exchange(oauth_client)
+    bearer = {"Authorization": f"Bearer {session['access_token']}"}
+    headers = {**bearer, "Idempotency-Key": str(uuid7())}
+    path = "/api/v1/users/me"
+    first = oauth_client.patch(path, headers=headers, json={"display_name": "First name"})
+    assert first.status_code == 200
+    newest = oauth_client.patch(
+        path, headers={**bearer, "Idempotency-Key": str(uuid7())}, json={"display_name": "New name"}
+    )
+    assert newest.status_code == 200
+    replay = oauth_client.patch(path, headers=headers, json={"display_name": "First name"})
+    assert replay.json() == first.json()
+    assert oauth_client.get(path, headers=bearer).json()["display_name"] == "New name"
+    mismatch = oauth_client.patch(path, headers=headers, json={"display_name": "New name"})
+    assert mismatch.status_code == 409
+    assert mismatch.json()["error_code"] == "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
+
+
+@pytest.mark.parametrize("freezes", [0, 1])
+def test_late_steps_reconnect_streak_and_refund_freeze(
+    oauth_client: TestClient, freezes: int
+) -> None:
+    session = exchange(oauth_client)
+    bearer = {"Authorization": f"Bearer {session['access_token']}"}
+    today = datetime.now(UTC).date()
+
+    async def seed_freezes() -> None:
+        connection = await asyncpg.connect(os.environ["TEST_DATABASE_URL"])
+        try:
+            data = session["user"]
+            assert isinstance(data, dict)
+            await connection.execute(
+                "UPDATE users SET streak_freeze_count = $2 WHERE id = $1", UUID(data["id"]), freezes
+            )
+        finally:
+            await connection.close()
+
+    asyncio.run(seed_freezes())
+    for days_ago in (2, 0, 1, 1):
+        response = oauth_client.put(
+            "/api/v1/activity/steps/daily",
+            headers={**bearer, "Idempotency-Key": str(uuid7())},
+            json={
+                "activity_date": (today - timedelta(days=days_ago)).isoformat(),
+                "timezone_offset_minutes": 0,
+                "raw_sensor_steps": 1000,
+            },
+        )
+        assert response.status_code == 200, response.text
+    profile = oauth_client.get("/api/v1/users/me", headers=bearer).json()
+    assert profile["current_streak_days"] == profile["longest_streak_days"] == 3
+    assert profile["streak_freeze_count"] == freezes
 
 
 def test_cached_access_token_still_expires(
@@ -269,7 +341,7 @@ def test_steps_replay_awards_once_and_updates_statistics(oauth_client: TestClien
     assert first.json()["total_co2_saved_grams"] == 184
     repeated = oauth_client.put("/api/v1/activity/steps/daily", headers=mutation, json=body)
     assert repeated.status_code == 200
-    assert repeated.json()["points_delta_applied"] == 0
+    assert repeated.json() == first.json()
     assert repeated.json()["points_balance"] == 50
     newer = oauth_client.put(
         "/api/v1/activity/steps/daily",
@@ -278,6 +350,13 @@ def test_steps_replay_awards_once_and_updates_statistics(oauth_client: TestClien
     )
     assert newer.status_code == 200, newer.text
     assert newer.json()["points_balance"] == 52
+    stale = oauth_client.put("/api/v1/activity/steps/daily", headers=mutation, json=body)
+    assert stale.json() == first.json()
+    changed = oauth_client.put(
+        "/api/v1/activity/steps/daily", headers=mutation, json={**body, "raw_sensor_steps": 5200}
+    )
+    assert changed.status_code == 409
+    assert changed.json()["error_code"] == "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
     overview = oauth_client.get(
         f"/api/v1/stats/emissions?period=days&reference_date={day}", headers=headers
     )
@@ -361,6 +440,22 @@ def test_gps_batch_and_allocation_recalculate_co2(oauth_client: TestClient) -> N
     )
     assert continuation.status_code == 200, continuation.text
     assert continuation.json()["total_point_count"] == 4
+
+    async def age_gps_summary() -> None:
+        connection = await asyncpg.connect(os.environ["TEST_DATABASE_URL"])
+        try:
+            await connection.execute(
+                """
+                UPDATE daily_step_summaries SET last_synced_at = now() - interval '60 seconds'
+                WHERE user_id = $1 AND activity_date = $2
+                """,
+                UUID(session["user"]["id"]),
+                yesterday,
+            )
+        finally:
+            await connection.close()
+
+    asyncio.run(age_gps_summary())
     update = oauth_client.put(
         "/api/v1/activity/steps/daily",
         headers={**bearer, "Idempotency-Key": str(uuid7())},
@@ -402,7 +497,7 @@ def test_gps_batch_and_allocation_recalculate_co2(oauth_client: TestClient) -> N
     assert len(segment["coordinates"]) == 3
     replay = oauth_client.put(f"{route_path}/allocations", headers=annotation_headers, json=request)
     assert replay.status_code == 200
-    assert replay.json()["co2_delta_applied_grams"] == 0
+    assert replay.json() == details
     assert replay.json()["allocations"][0]["id"] == segment["id"]
     overlapping = oauth_client.put(
         f"{route_path}/allocations",
@@ -418,14 +513,14 @@ def test_gps_batch_and_allocation_recalculate_co2(oauth_client: TestClient) -> N
     )
     assert vehicle.status_code == 422
     assert vehicle.json()["error_code"] == "SEGMENT_CONTAINS_VEHICLE_MOTION"
-    deleted = oauth_client.delete(
-        f"{route_path}/allocations/{segment['id']}",
-        headers={**bearer, "Idempotency-Key": str(uuid7())},
-    )
+    delete_path = f"{route_path}/allocations/{segment['id']}"
+    delete_headers = {**bearer, "Idempotency-Key": str(uuid7())}
+    deleted = oauth_client.delete(delete_path, headers=delete_headers)
     assert deleted.status_code == 200, deleted.text
     assert deleted.json()["allocations"] == []
     assert deleted.json()["summary"]["total_co2_saved_grams"] == 184
     assert deleted.json()["co2_delta_applied_grams"] == -details["co2_delta_applied_grams"]
+    assert oauth_client.delete(delete_path, headers=delete_headers).json() == deleted.json()
 
     async def check_forest_contribution() -> None:
         connection = await asyncpg.connect(os.environ["TEST_DATABASE_URL"])
@@ -688,6 +783,7 @@ def test_shop_grants_virtual_inventory_and_freeze_can_be_activated_once(
     activated = oauth_client.post(FREEZE_URL, headers=mutation)
     assert activated.status_code == 200, activated.text
     assert activated.json()["streak_freeze_count"] == 1
+    assert oauth_client.post(FREEZE_URL, headers=mutation).json() == activated.json()
     second = oauth_client.post(FREEZE_URL, headers={**bearer, "Idempotency-Key": str(uuid7())})
     assert second.json()["error_code"] == "STREAK_FREEZE_NOT_NEEDED"
     assert oauth_client.get("/api/v1/users/me", headers=bearer).json()["streak_freeze_count"] == 1
@@ -937,6 +1033,14 @@ def test_google_lab_requires_phone_and_account_erasure_deletes_session(
     assert erased.status_code == 200, erased.text
     receipt = erased.json()
     assert len(receipt["anonymized_user_hash"]) == len(receipt["verification_signature"]) == 64
+    replay = oauth_client.request(
+        "DELETE",
+        "/api/v1/users/me",
+        headers=headers,
+        json={"confirmation_phrase": "DELETE_MY_DATA_152FZ", "deletion_reason": "Test"},
+    )
+    assert replay.status_code == 200
+    assert replay.json() == receipt
     assert oauth_client.get("/api/v1/users/me", headers=headers).status_code == 401
 
     async def check_deleted() -> None:
@@ -1267,13 +1371,18 @@ def test_profile_uses_local_date_at_midnight(oauth_client: TestClient) -> None:
                 user_id = UUID(str(user["id"]))
                 await connection.execute(
                     """
-                    INSERT INTO daily_step_summaries (
-                        user_id, activity_date, timezone_offset_minutes,
-                        auto_default_co2_saved_grams
+                    WITH summaries AS (
+                        INSERT INTO daily_step_summaries (
+                            user_id, activity_date, timezone_offset_minutes,
+                            auto_default_co2_saved_grams
+                        )
+                        SELECT $1, $2::date, $4::smallint, daily_co2_goal_grams
+                        FROM users WHERE id = $1
+                        UNION ALL SELECT $1, $3::date, $4, 0
+                        RETURNING id
                     )
-                    SELECT $1, $2::date, $4::smallint, daily_co2_goal_grams
-                    FROM users WHERE id = $1
-                    UNION ALL SELECT $1, $3::date, $4, 0
+                    INSERT INTO backend_internal.step_sync_days (summary_id)
+                    SELECT id FROM summaries
                     """,
                     user_id,
                     local_date,

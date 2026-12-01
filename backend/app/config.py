@@ -5,7 +5,7 @@ from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 APP_ROOT = Path(__file__).resolve().parents[1]
-PROJECT_ROOT = APP_ROOT if (APP_ROOT / "contracts").is_dir() else APP_ROOT.parent
+PROJECT_ROOT = APP_ROOT.parent if APP_ROOT.name == "backend" else APP_ROOT
 
 
 class BrowserSettings(BaseSettings):
@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     yandex_oauth_client_id: str = ""
     yandex_oauth_client_secret: SecretStr | None = None
     yandex_oauth_redirect_uri: str = "ecotrack://auth/callback"
+    vk_oauth_client_id: str = ""
+    vk_oauth_redirect_uri: str = "ecotrack://auth/callback"
 
     @model_validator(mode="after")
     def validate_pool_bounds(self) -> Settings:

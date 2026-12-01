@@ -7,12 +7,15 @@ from pydantic import Field
 
 from app.api.dependencies import AuthUser, Db, MutationKey
 from app.api.errors import CatalogException, ErrorResponse
-from app.api.v1 import API_PREFIX
+from app.api.v1 import API_PREFIX, RATE_LIMIT_RESPONSE
 from app.api.v1.auth_models import ContractModel
 from app.application.social_service import require_active_account
+from app.infrastructure.db.idempotency import replay_mutation
 from app.infrastructure.db.repositories.user_repo import lock_user
 
-router = APIRouter(prefix=f"{API_PREFIX}/push/tokens", tags=["Push Notifications"])
+router = APIRouter(
+    prefix=f"{API_PREFIX}/push/tokens", tags=["Push Notifications"], responses=RATE_LIMIT_RESPONSE
+)
 PushPlatform = Literal["fcm_android", "fcm_ios", "rustore", "apns"]
 
 
@@ -33,10 +36,25 @@ class PushTokenResponse(ContractModel):
 @router.post(
     "",
     operation_id="registerPushToken",
-    responses={code: {"model": ErrorResponse} for code in (401, 403, 422)},
+    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 409, 422)},
 )
 async def register(
-    body: RegisterPushTokenRequest, _key: MutationKey, principal: AuthUser, connection: Db
+    body: RegisterPushTokenRequest, key: MutationKey, principal: AuthUser, connection: Db
+) -> PushTokenResponse:
+    return await replay_mutation(
+        connection,
+        scope=str(principal.user_id),
+        key=key,
+        operation="registerPushToken",
+        payload=body.model_dump(mode="json"),
+        execute=lambda: _register(body, principal, connection),
+        model=PushTokenResponse,
+        user_id=principal.user_id,
+    )
+
+
+async def _register(
+    body: RegisterPushTokenRequest, principal: AuthUser, connection: Db
 ) -> PushTokenResponse:
     user = principal.user_id
     async with connection.transaction():

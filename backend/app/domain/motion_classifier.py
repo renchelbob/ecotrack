@@ -30,7 +30,15 @@ def compute_reboot_safe_step_delta(prev_cumulative: int, curr_cumulative: int) -
 def _valid_measurements(
     delta_t_sec: Decimal, delta_dist_m: Decimal, delta_steps: int, accuracy_m: Decimal
 ) -> bool:
-    return delta_t_sec >= 1 and delta_dist_m >= 0 and delta_steps >= 0 and accuracy_m >= 0
+    return (
+        delta_t_sec.is_finite()
+        and delta_dist_m.is_finite()
+        and accuracy_m.is_finite()
+        and delta_t_sec >= 1
+        and delta_dist_m >= 0
+        and delta_steps >= 0
+        and accuracy_m >= 0
+    )
 
 
 def _respects_accuracy(accuracy_m: Decimal, result: TrackPointMotionClass) -> bool:

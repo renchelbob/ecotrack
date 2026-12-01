@@ -189,7 +189,8 @@ async def suggest_point(
         await require_active_account(connection, user_id)
         # Use one lock for the nearest-point check and insert across all map writers.
         await connection.execute("SELECT pg_advisory_xact_lock(49731, 1)")
-        payload = body.model_dump(exclude={"comment"})
+        payload = body.model_dump(mode="json")
+        payload["suggested_by"] = str(user_id)
         payload["accepted_fractions"] = sorted(set(body.accepted_fractions))
         row = await connection.fetchrow(
             """
@@ -200,7 +201,11 @@ async def suggest_point(
             str(key),
         )
         if row is not None:
-            if row["raw_tags"] != payload:
+            previous = row["raw_tags"]
+            if previous.get("comment") is None and "suggested_by" not in previous:
+                # Legacy imports omitted both fields. A new comment must use a new key.
+                previous = {**previous, "comment": None, "suggested_by": str(user_id)}
+            if previous != payload:
                 raise CatalogException("IDEMPOTENCY_KEY_PAYLOAD_MISMATCH")
             return await map_rso_repo.point_detail(connection, row["waste_point_id"])
         point_id = await _find_or_create_point(connection, body)

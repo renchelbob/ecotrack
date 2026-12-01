@@ -2,8 +2,10 @@
 
 Из корня репозитория скопируйте `.env.example` в `.env` для локальной разработки,
 затем запустите `docker compose up --build -d --wait api`. Compose поднимает PostGIS,
-применяет миграцию Alembic и запускает API. Начальная миграция читает
-`contracts/schema.sql`. Она рассчитана на новую БД или том, уже управляемый Alembic.
+применяет миграции Alembic и запускает API. Миграция `0001_initial_contract`
+загружает `contracts/schema.sql` в новую БД и проверяет совместимость томов,
+созданных из SQL до появления Alembic. Миграция `0004_backend_state` добавляет
+служебные таблицы для квитанций мутаций, снимков баланса и переходов серии.
 
 | Проверка | URL по умолчанию |
 | --- | --- |
@@ -22,7 +24,8 @@
 ```sh
 cd backend
 uv sync --locked --no-install-project
-uv run --no-sync python -m pytest
+uv run --group migrations alembic upgrade head
+uv run --no-sync python -m pytest --fail-on-skip
 ```
 
 Для проверки успешного `/readyz` задайте `TEST_DATABASE_URL` для локальной
@@ -39,6 +42,11 @@ uv run --no-sync python -m pytest
 хранятся на сервере. Для реального стенда задайте случайный `JWT_SECRET_KEY`.
 После изменения конфигурации пересоздайте контейнер API через
 `docker compose up -d --force-recreate api`.
+
+Адаптер VK ID использует `https://id.vk.ru`, `VK_OAUTH_CLIENT_ID` и
+`VK_OAUTH_REDIRECT_URI`. Для подключения к `/api/v1/auth/oauth/exchange` клиент
+должен передавать выданный VK ID `device_id` и проверенный `state` из callback.
+Добавление этих полей в `OAuthExchangeRequest` требует согласования `CONTRACT_RFC`.
 
 1. После входа `GET /api/v1/users/me` возвращает профиль.
 2. `PUT /api/v1/activity/steps/daily` принимает шаги при наличии согласия
@@ -73,7 +81,7 @@ uv run --no-sync python -m pytest
   `item_type` и поиск `search`.
 - `POST /api/v1/shop/orders` принимает `items` с полями `shop_item_id` и
   `quantity`. При повторной отправке той же корзины передайте прежний
-  `Idempotency-Key`. Сервер вернёт сохранённый заказ с текущим балансом.
+  `Idempotency-Key`. Сервер вернёт сохранённый заказ с балансом на момент покупки.
   Для новой корзины используйте новый ключ.
 - `GET /api/v1/shop/orders` возвращает заказы пользователя, включая коды
   и данные для QR. Демо-купоны действуют 30 дней.
@@ -81,8 +89,9 @@ uv run --no-sync python -m pytest
   операций. Оба списка поддерживают `limit` и `offset`.
 - Заморозки серии и аксессуары поступают в профиль сразу после покупки.
   `POST /api/v1/shop/virtual-items/streak-freeze:activate` расходует одну
-  заморозку для защиты вчерашнего дня. Повтор в тот же день защищён
-  проверкой даты последней активности.
+  заморозку, если пропущен ровно вчерашний день. Повтор с исходным ключом вернёт
+  тот же снимок профиля. Поздняя активность за вчера восстанавливает серию
+  и возвращает автоматически использованную заморозку.
 - Один виртуальный эко-вклад добавляет 2 000 г CO₂ в прогресс «Общего леса».
   При достижении порогов сервер начисляет награды через журнал баллов.
 
@@ -93,7 +102,7 @@ uv run --no-sync python -m pytest
 - `GET /api/v1/mascot/inventory` возвращает каталог аксессуаров и показывает,
   какие из них доступны и какой экипирован.
 - `GET /api/v1/challenges/shared-forest/current` показывает общий прогресс за
-  ISO-неделю по Москве, личный вклад и до трёх друзей с открытой статистикой.
+  ISO-неделю пользователя, личный вклад и до трёх друзей с открытой статистикой.
   Вклад меняется при синхронизации шагов, изменении разметки маршрута и покупке
   виртуального эко-вклада.
 - Миграция `0003_backfill_forest_progress` восстанавливает недельные вклады
@@ -105,7 +114,9 @@ uv run --no-sync python -m pytest
   Недельный рейтинг доступен на `GET /api/v1/friends/leaderboard`. Показатели
   скрываются по настройкам приватности, а недоступные аккаунты исключаются.
 - `POST /api/v1/friends/{friend_user_id}/nudge` записывает одно напоминание
-  для пары отправитель–получатель за календарный день по Москве.
+  для пары отправитель–получатель за календарный день отправителя. Социальные
+  операции, магазин и статистика используют смещение последней синхронизации
+  шагов. До первой синхронизации применяется UTC+03:00.
 - Клиент регистрирует токен через `POST /api/v1/push/tokens` и удаляет его
   через `DELETE /api/v1/push/tokens/{token}`. При `PUSH_PROVIDER_BACKEND=noop`
   ответ напоминания содержит `push_delivered: false`. Для доставки на FCM
@@ -188,24 +199,23 @@ docker compose exec -T db createdb -U ecotrack ecotrack_restore_check
 bash scripts/devops/postgres_backup.sh restore /path/to/ecotrack_backup.dump ecotrack_restore_check
 ```
 
-The restore database must be isolated from API traffic. The restore command
-reapplies verified erasures from the authoritative EcoTrack database defined
-by the API service's connection settings. Keep the original deletion history
-and its HMAC key available. Coordinate the final reconciliation and cutover
-with a pause in writes to the authoritative database. A failed reconciliation
-leaves the target isolated for investigation.
+Держите восстановленную БД изолированной от трафика API до окончания сверки.
+Сверка повторно применяет подписанные удаления из исходной БД. Сохраните журнал
+удалений и исходный ключ HMAC. На время окончательной сверки и переключения
+приостановите запись в исходную БД. Для сверки с БД на другом сервере передайте
+её адрес команде `reconcile_erasure` через `RESTORE_TARGET_DATABASE_URL`.
 
-Uvicorn supplies the peer IP for the consent and session audit. Configure
-FORWARDED_ALLOW_IPS with the actual reverse proxy addresses when forwarding
-client IPs, and leave other peers untrusted.
-When host Caddy connects through a loopback-published Docker port, use the
-bridge gateway address if that is the peer seen by the container. Keep the
-published API port on loopback for that deployment.
+Для аудита согласий и сессий Uvicorn принимает IP клиента от доверенного прокси.
+При запуске через Compose оставьте публикацию API на `127.0.0.1`. Compose
+разрешает заголовки от loopback и заданного шлюза Docker bridge. При отдельной
+установке задайте конкретные адреса прокси в `FORWARDED_ALLOW_IPS`.
 
-Set `CORS_ALLOWED_ORIGINS` to a JSON list of browser origins, for example
-`["https://tools.example.org"]`. The default list is empty.
-`RATE_LIMIT_REQUESTS_PER_MINUTE` sets the sliding-window budget per user or
-anonymous IP in each Uvicorn worker. Health probes remain outside the budget.
+`CORS_ALLOWED_ORIGINS` принимает список origin в JSON. По умолчанию он пустой.
+`RATE_LIMIT_REQUESTS_PER_MINUTE` задаёт лимит на скользящую минуту для каждого
+пользователя или анонимного IP. Один процесс Uvicorn обслуживает общий лимит
+контейнера. Проверки `/healthz` и `/readyz` из лимита исключены.
+Нагрузочный сценарий принимает список отдельных учётных записей через
+`ECOTRACK_ACCESS_TOKENS` и распределяет запросы в пределах их квот.
 
 
 Для ежедневной ротации на VPS выполняйте `backup`, а после успешного создания

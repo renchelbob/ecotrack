@@ -27,7 +27,7 @@ class OAuthExchangeRequest(ContractModel):
     code_verifier: str = Field(min_length=43, max_length=128, repr=False)
     redirect_uri: str
     device_fingerprint: str = Field(min_length=8, max_length=128, repr=False)
-    policy_version: str = Field(max_length=32)
+    policy_version: str = Field(min_length=1, max_length=32)
     consent_scope: ConsentScopeObject
 
 

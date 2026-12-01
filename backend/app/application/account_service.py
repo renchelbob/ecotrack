@@ -8,7 +8,7 @@ from app.api.errors import CatalogException
 from app.api.v1.auth_models import AccountDeletionReceiptResponse
 from app.config import Settings
 from app.infrastructure.db.repositories.user_repo import lock_user
-from app.infrastructure.db.transactions import retry_deadlock
+from app.infrastructure.db.transactions import lock_cross_user_mutations, retry_deadlock
 
 
 @retry_deadlock
@@ -24,6 +24,7 @@ async def erase_account(
     audit_hash = deletion_hash(secret, user_id)
     requested_at = datetime.now(UTC)
     async with connection.transaction():
+        await lock_cross_user_mutations(connection)
         await lock_user(connection, user_id, session_id=session_id)
         await purge_account_rows(connection, user_id)
         purged_at = datetime.now(UTC)
@@ -74,6 +75,13 @@ async def purge_account_rows(connection: asyncpg.Connection, user_id: UUID) -> N
         FROM waste_points p WHERE r.user_id = $1 AND p.id = r.waste_point_id
         """,
         user_id,
+    )
+    await connection.execute(
+        """
+        UPDATE rso_source_records SET raw_tags = raw_tags - 'comment' - 'suggested_by'
+        WHERE source_type = 'community_verified' AND raw_tags->>'suggested_by' = $1::text
+        """,
+        str(user_id),
     )
     weeks = await connection.fetch(
         """

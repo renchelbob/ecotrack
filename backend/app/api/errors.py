@@ -48,11 +48,17 @@ async def catalog_exception_handler(request: Request, exc: Exception) -> JSONRes
         raise exc
     catalog: ErrorCatalog = request.app.state.error_catalog
     entry = catalog.errors[exc.code]
+    return error_response(exc.code, entry.ui_message_ru, entry.http_status, exc.details)
+
+
+def error_response(
+    code: str, message: str, status: int, details: list[ErrorDetailItem] | None = None
+) -> JSONResponse:
     payload = ErrorResponse(
-        error_code=exc.code,
-        message=entry.ui_message_ru,
-        details=exc.details,
+        error_code=code,
+        message=message,
+        details=details or [],
         trace_id=str(uuid4()),
         timestamp=datetime.now(UTC),
     )
-    return JSONResponse(payload.model_dump(mode="json"), status_code=entry.http_status)
+    return JSONResponse(payload.model_dump(mode="json"), status_code=status)

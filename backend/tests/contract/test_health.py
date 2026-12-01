@@ -3,6 +3,7 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api import rate_limit
 from app.main import app
 
 
@@ -45,3 +46,13 @@ def test_rate_limit_uses_client_ip_and_exempts_health_probes(
         assert client.get("/healthz").status_code == 200
     with TestClient(app, client=("192.0.2.18", 1234)) as other:
         assert other.get("/api/v1/users/me").status_code == 401
+
+
+def test_full_rate_limit_cache_admits_a_new_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rate_limit, "MAX_BUCKETS", 2)
+    limiter = rate_limit.RateLimitMiddleware(app)
+    assert limiter.retry_after("first", 1, 0) == 0
+    assert limiter.retry_after("second", 1, 1) == 0
+    assert limiter.retry_after("new", 1, 2) == 0
+    assert list(limiter.buckets) == ["second", "new"]
+    assert limiter.retry_after("second", 1, 3) == 58

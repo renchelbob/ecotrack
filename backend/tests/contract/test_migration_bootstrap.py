@@ -18,7 +18,7 @@ from app.main import app
 pytestmark = pytest.mark.skipif("TEST_DATABASE_URL" not in os.environ, reason="requires PostGIS")
 BACKEND = Path(__file__).resolve().parents[2]
 CONTRACT = BACKEND.parent / "contracts" / "schema.sql"
-HEAD = "0003_backfill_forest_progress"
+HEAD = "0004_backend_state"
 
 
 @pytest.mark.parametrize("setup", ["empty", "legacy12", "legacy13", "drift", "seed_drift"])

@@ -16,7 +16,7 @@ from app.api.v1.friend_models import (
 )
 from app.application.social_service import require_active_account
 from app.infrastructure.db.repositories import badge_repo, user_repo
-from app.infrastructure.db.transactions import retry_deadlock
+from app.infrastructure.db.transactions import lock_cross_user_mutations, retry_deadlock
 from app.infrastructure.push.base import PushNotificationProvider
 
 
@@ -197,7 +197,9 @@ async def reply(
     session_id: UUID | None = None,
 ) -> FriendshipRecord:
     async with connection.transaction():
+        await require_active_account(connection, user_id)
         # The requester can receive a badge upon accepting, so take both user locks in order.
+        await lock_cross_user_mutations(connection)
         parties = await connection.fetchval(
             "SELECT requester_id FROM friendships WHERE id = $1 AND addressee_id = $2",
             friendship_id,
@@ -223,6 +225,8 @@ async def reply(
                 raise CatalogException("FRIENDSHIP_NOT_FOUND")
             await connection.execute("DELETE FROM friendships WHERE id = $1", friendship_id)
             return result.model_copy(update={"responded_at": datetime.now(UTC)})
+        if action == "accept":
+            await require_active_account(connection, result.requester_id)
         return await _set_reply_status(connection, result, action)
 
 

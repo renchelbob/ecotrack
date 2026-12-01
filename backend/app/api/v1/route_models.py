@@ -61,7 +61,7 @@ class RouteSegmentAllocationItem(RouteSegmentAllocationInput):
     segment_distance_m: float
     segment_steps: int
     applied_co2_g_per_meter: float
-    confidence_factor: float
+    confidence_factor: float = Field(json_schema_extra={"enum": [0.7, 1.0]})
     is_auto_calculated: bool
     co2_saved_grams: int
     coordinates: list[LatLonPair]

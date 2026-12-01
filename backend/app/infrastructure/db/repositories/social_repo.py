@@ -97,7 +97,7 @@ async def complete_challenge(connection: asyncpg.Connection, challenge_id: UUID)
         """
         SELECT p.user_id FROM shared_forest_contributions p JOIN users u ON u.id = p.user_id
         WHERE p.challenge_id = $1 AND p.contributed_co2_grams > 0
-        ORDER BY p.user_id FOR UPDATE OF u
+        ORDER BY p.user_id FOR NO KEY UPDATE OF u
         """,
         challenge_id,
     )

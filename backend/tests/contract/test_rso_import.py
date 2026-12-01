@@ -6,7 +6,7 @@ import pytest
 
 from app.api.v1.map_rso_models import SuggestWastePointRequest
 from app.application.map_rso_service import suggest_point
-from app.etl.deduplicator import import_record
+from app.etl.deduplicator import SourceRecord, import_record
 from app.etl.osm_pbf_ingestor import normalize_osm
 from app.infrastructure.db.pool import configure_connection
 
@@ -58,6 +58,47 @@ async def test_osm_import_deduplicates_and_preserves_trust_on_repeat() -> None:
         )
         assert stats is not None
         assert (stats["trust_score"], stats["confirmations_count"]) == (72, 3)
+    finally:
+        await transaction.rollback()
+        await connection.close()
+
+
+async def test_repeat_moscow_fandomat_import_keeps_original_point() -> None:
+    record = SourceRecord(
+        source="data_mos_ru",
+        external_id=uuid4().hex,
+        raw_tags={},
+        geometry={"type": "Point", "coordinates": [37.6, 55.8]},
+        title="Пункт Фандомат",
+        fractions=["plastic"],
+        point_class="recycling",
+    )
+    connection = await asyncpg.connect(os.environ["TEST_DATABASE_URL"])
+    await configure_connection(connection)
+    transaction = connection.transaction()
+    await transaction.start()
+    try:
+        bounds = (37, 55, 38, 56)
+        assert await import_record(connection, record, bounds)
+        original = await connection.fetchval(
+            """
+            SELECT l.waste_point_id FROM point_source_links l
+            JOIN rso_source_records s ON l.source_record_id = s.id WHERE s.external_record_id = $1
+            """,
+            record.external_id,
+        )
+        assert await import_record(connection, record, bounds)
+        assert original is not None
+        assert (
+            await connection.fetchval(
+                """
+            SELECT l.waste_point_id FROM point_source_links l
+            JOIN rso_source_records s ON l.source_record_id = s.id WHERE s.external_record_id = $1
+            """,
+                record.external_id,
+            )
+            == original
+        )
     finally:
         await transaction.rollback()
         await connection.close()

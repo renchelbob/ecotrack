@@ -1,18 +1,34 @@
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, field_validator
-
+from pydantic import (
+    Field,
+    ValidatorFunctionWrapHandler,
+    WithJsonSchema,
+    WrapValidator,
+    field_validator,
+)
 from app.api.v1.auth_models import ContractModel
+
+
+def _audit_excessive_count(value: object, handler: ValidatorFunctionWrapHandler) -> int:
+    # Forward oversized counts to the service so the 422 also records the antifraud flag.
+    if type(value) is int and value > 150_000:
+        return value
+    result: int = handler(value)
+    return result
 
 
 class SyncDailyStepsRequest(ContractModel):
     activity_date: date
     timezone_offset_minutes: int = Field(ge=-720, le=840, strict=True)
-    # The service rejects and audits counts above the daily cap before querying integer columns.
-    raw_sensor_steps: int = Field(ge=0, strict=True, json_schema_extra={"maximum": 150_000})
-    stride_length_cm: int | None = Field(default=None, ge=40, le=120, strict=True)
+    raw_sensor_steps: Annotated[
+        int, Field(ge=0, le=150_000, strict=True), WrapValidator(_audit_excessive_count)
+    ]
+    stride_length_cm: Annotated[
+        int | None, WithJsonSchema({"type": "integer", "minimum": 40, "maximum": 120})
+    ] = Field(default=None, ge=40, le=120, strict=True)
 
     @field_validator("stride_length_cm")
     @classmethod

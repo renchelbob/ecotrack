@@ -18,6 +18,7 @@ from app.config import Settings
 from app.infrastructure.db.pool import create_pool
 
 bearer = HTTPBearer(auto_error=False, scheme_name="BearerAuth")
+CLOCK_SKEW_SECONDS = 30
 
 
 async def get_settings(request: Request) -> Settings:
@@ -77,7 +78,8 @@ def _verify_access_token(token: str, secret: str) -> tuple[AccessSession, int, i
         token,
         secret,
         algorithms=["HS256"],
-        options={"require": ["sub", "jti", "fp", "iat", "exp"]},
+        options={"require": ["sub", "jti", "fp", "iat", "exp"], "verify_exp": False},
+        leeway=CLOCK_SKEW_SECONDS,
     )
     fingerprint = claims["fp"]
     if not isinstance(fingerprint, str):
@@ -102,10 +104,8 @@ async def verify_access_token(
         now = time()
         if now >= expiration:
             raise CatalogException("AUTH_TOKEN_EXPIRED")
-        if now < valid_from:
+        if now + CLOCK_SKEW_SECONDS < valid_from:
             raise CatalogException("AUTH_TOKEN_INVALID")
-    except jwt.ExpiredSignatureError as exc:
-        raise CatalogException("AUTH_TOKEN_EXPIRED") from exc
     except (jwt.InvalidTokenError, ValueError, TypeError, AttributeError, OverflowError) as exc:
         raise CatalogException("AUTH_TOKEN_INVALID") from exc
     return session

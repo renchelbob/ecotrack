@@ -7,7 +7,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from app.api.dependencies import AuthUser, Db, MutationKey, SignedAccess
 from app.api.errors import CatalogException, ErrorResponse
-from app.api.v1 import API_PREFIX
+from app.api.v1 import API_PREFIX, RATE_LIMIT_RESPONSE
 from app.api.v1.map_rso_models import (
     SubmitWastePointReportRequest,
     SuggestWastePointRequest,
@@ -19,7 +19,11 @@ from app.api.v1.map_rso_models import (
 from app.application import map_rso_service
 from app.infrastructure.db.repositories.map_rso_repo import bbox_account
 
-router = APIRouter(prefix=f"{API_PREFIX}/map/waste-points", tags=["Recycling Map (RSO)"])
+router = APIRouter(
+    prefix=f"{API_PREFIX}/map/waste-points",
+    tags=["Recycling Map (RSO)"],
+    responses=RATE_LIMIT_RESPONSE,
+)
 Latitude = Annotated[float, Query(ge=-90, le=90)]
 Longitude = Annotated[float, Query(ge=-180, le=180)]
 FRACTIONS = TypeAdapter(list[WasteFraction])

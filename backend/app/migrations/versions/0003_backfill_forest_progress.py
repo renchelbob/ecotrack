@@ -20,8 +20,16 @@ def upgrade() -> None:
                    validated_steps AS steps
             FROM daily_step_summaries WHERE total_co2_saved_grams > 0 OR validated_steps > 0
             UNION ALL
-            SELECT user_id, (created_at AT TIME ZONE 'Europe/Moscow')::date, co2_delta_grams, 0
-            FROM point_ledger WHERE operation_type = 'shop_purchase' AND co2_delta_grams > 0
+            SELECT l.user_id, ((l.created_at AT TIME ZONE 'UTC')
+                + make_interval(mins => COALESCE(d.timezone_offset_minutes, 180)))::date,
+                l.co2_delta_grams, 0
+            FROM point_ledger l
+            LEFT JOIN LATERAL (
+                SELECT timezone_offset_minutes FROM daily_step_summaries
+                WHERE user_id = l.user_id AND created_at <= l.created_at
+                ORDER BY LEAST(last_synced_at, l.created_at) DESC, activity_date DESC LIMIT 1
+            ) d ON true
+            WHERE l.operation_type = 'shop_purchase' AND l.co2_delta_grams > 0
         )
         SELECT user_id, date_trunc('week', day::timestamp)::date AS monday,
                sum(co2)::bigint AS grams, sum(steps)::int AS steps

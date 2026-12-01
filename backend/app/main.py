@@ -13,14 +13,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.exceptions import HTTPException
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api.dependencies import get_database_pool
-
 from app.api.errors import (
     CatalogException,
     ErrorDetailItem,
     ErrorResponse,
     catalog_exception_handler,
+    error_response,
     load_catalog,
 )
 from app.api.rate_limit import RateLimitMiddleware
@@ -35,6 +36,7 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     app.state.error_catalog = load_catalog(PROJECT_ROOT / "contracts" / "error_catalog.json")
     app.state.settings = load_settings()
+    app.state.browser_settings = BrowserSettings()
     app.state.pool_lock = asyncio.Lock()
     app.state.db_pool = None
     try:
@@ -65,13 +67,32 @@ class ReadinessStatusResponse(BaseModel):
 app = FastAPI(title="EcoTrack Backend API", version=VERSION, lifespan=lifespan)
 app.add_exception_handler(CatalogException, catalog_exception_handler)
 app.add_middleware(RateLimitMiddleware)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=BrowserSettings().cors_allowed_origins,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
-    expose_headers=["Retry-After"],
-)
+
+
+class ConfiguredCors:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        self.middleware: CORSMiddleware | None = None
+        self.settings: BrowserSettings | None = None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        settings: BrowserSettings = scope["app"].state.browser_settings
+        if self.middleware is None or settings is not self.settings:
+            self.settings = settings
+            self.middleware = CORSMiddleware(
+                self.app,
+                allow_origins=settings.cors_allowed_origins,
+                allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+                allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+                expose_headers=["Retry-After"],
+            )
+        await self.middleware(scope, receive, send)
+
+
+app.add_middleware(ConfiguredCors)
 register_v1_routes(app)
 
 
@@ -99,6 +120,12 @@ async def framework_http_error(request: Request, exc: HTTPException) -> Response
         return await catalog_exception_handler(
             request, CatalogException("VALIDATION_ERROR", details)
         )
+    if exc.status_code == 404:
+        return error_response("ROUTE_NOT_FOUND", "Маршрут не найден", 404)
+    if exc.status_code == 405:
+        result = error_response("METHOD_NOT_ALLOWED", "Метод не поддерживается", 405)
+        result.headers.update(exc.headers or {})
+        return result
     return await http_exception_handler(request, exc)
 
 

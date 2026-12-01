@@ -1,5 +1,6 @@
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import Annotated
 
 import asyncpg
@@ -7,7 +8,7 @@ from fastapi import APIRouter, Query, Response
 
 from app.api.dependencies import Db, SignedAccess
 from app.api.errors import CatalogException, ErrorResponse
-from app.api.v1 import API_PREFIX
+from app.api.v1 import API_PREFIX, RATE_LIMIT_RESPONSE
 from app.api.v1.activity_models import (
     EcoEquivalentsMetrics,
     EcoEquivalentsResponse,
@@ -20,7 +21,7 @@ from app.application.activity_service import assert_activity_access, to_activity
 from app.application.auth_service import AccessSession
 from app.domain.equivalents import compute_eco_equivalents
 
-router = APIRouter(prefix=f"{API_PREFIX}/stats", tags=["Statistics"])
+router = APIRouter(prefix=f"{API_PREFIX}/stats", tags=["Statistics"], responses=RATE_LIMIT_RESPONSE)
 ERRORS: dict[int | str, dict[str, type[ErrorResponse]]] = {
     401: {"model": ErrorResponse},
     403: {"model": ErrorResponse},
@@ -32,10 +33,8 @@ async def _stats_user(connection: asyncpg.Connection, session: AccessSession) ->
     row = await connection.fetchrow(
         """
         SELECT u.id, is_152fz_consent_active, requires_formal_phone, points_balance,
-               lifetime_co2_saved_grams, COALESCE((
-                   SELECT timezone_offset_minutes FROM daily_step_summaries
-                   WHERE user_id = $1 ORDER BY activity_date DESC LIMIT 1
-               ), 180) AS timezone_offset
+               lifetime_co2_saved_grams,
+               backend_internal.current_timezone_offset(u.id) AS timezone_offset
         FROM auth_refresh_sessions s JOIN users u ON u.id = s.user_id
         WHERE s.user_id = $1 AND s.id = $2 AND s.device_fingerprint = $3
               AND s.revoked_at IS NULL AND s.expires_at > now()
@@ -101,10 +100,8 @@ async def emissions(
         WITH account AS (
             SELECT u.is_152fz_consent_active, u.requires_formal_phone,
                    COALESCE($5::date, (
-                       ($6::timestamptz AT TIME ZONE 'UTC') + make_interval(mins => COALESCE((
-                           SELECT timezone_offset_minutes FROM daily_step_summaries
-                           WHERE user_id = $1 ORDER BY activity_date DESC LIMIT 1
-                       ), 180))
+                       ($6::timestamptz AT TIME ZONE 'UTC')
+                       + make_interval(mins => backend_internal.current_timezone_offset(u.id))
                    )::date) AS anchor
             FROM auth_refresh_sessions s JOIN users u ON u.id = s.user_id
             WHERE s.user_id = $1 AND s.id = $2 AND s.device_fingerprint = $3
@@ -164,7 +161,9 @@ async def emissions(
         period=period,
         period_total_co2_saved_grams=grams,
         period_total_steps=sum(bucket.validated_steps for bucket in buckets),
-        period_total_distance_m=sum(bucket.total_step_distance_m for bucket in buckets),
+        period_total_distance_m=float(
+            sum((row["total_step_distance_m"] for row in rows), Decimal(0))
+        ),
         buckets=buckets,
         equivalents=_equivalents(grams),
     )
@@ -173,17 +172,18 @@ async def emissions(
 
 @router.get("/equivalents", operation_id="getEcoEquivalentsSummary", responses=ERRORS)
 async def equivalents(session: SignedAccess, connection: Db) -> EcoEquivalentsResponse:
-    user = await _stats_user(connection, session)
-    today = _local_date(user)
-    week_grams: int = await connection.fetchval(
-        """
-        SELECT COALESCE(sum(total_co2_saved_grams), 0) FROM daily_step_summaries
-        WHERE user_id = $1 AND activity_date BETWEEN $2 AND $3
-        """,
-        user["id"],
-        today - timedelta(days=today.weekday()),
-        today,
-    )
+    async with connection.transaction(isolation="repeatable_read", readonly=True):
+        user = await _stats_user(connection, session)
+        today = _local_date(user)
+        week_grams: int = await connection.fetchval(
+            """
+            SELECT COALESCE(sum(total_co2_saved_grams), 0) FROM daily_step_summaries
+            WHERE user_id = $1 AND activity_date BETWEEN $2 AND $3
+            """,
+            user["id"],
+            today - timedelta(days=today.weekday()),
+            today,
+        )
     return EcoEquivalentsResponse(
         lifetime=_equivalents(user["lifetime_co2_saved_grams"]),
         current_week=_equivalents(week_grams),

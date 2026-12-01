@@ -2,9 +2,16 @@ from enum import Enum
 
 from fastapi import APIRouter, Request
 
-from app.api.dependencies import AppSettings, AuthUser, Db, MutationKey, consent_audit_context
+from app.api.dependencies import (
+    AppSettings,
+    AuthUser,
+    Db,
+    MutationKey,
+    SignedAccess,
+    consent_audit_context,
+)
 from app.api.errors import CatalogException, ErrorResponse
-from app.api.v1 import API_PREFIX
+from app.api.v1 import API_PREFIX, RATE_LIMIT_RESPONSE
 from app.api.v1.auth_models import (
     AccountDeletionReceiptResponse,
     AccountDeletionRequest,
@@ -14,11 +21,12 @@ from app.api.v1.auth_models import (
     UpdateUserProfileRequest,
     UserProfileResponse,
 )
-from app.application.account_service import erase_account
+from app.application.account_service import deletion_hash, deletion_secret, erase_account
 from app.application.activity_service import assert_activity_access
+from app.infrastructure.db.idempotency import replay_mutation
 from app.infrastructure.db.repositories.user_repo import load_profile, lock_user
 
-router = APIRouter(prefix=f"{API_PREFIX}/users/me")
+router = APIRouter(prefix=f"{API_PREFIX}/users/me", responses=RATE_LIMIT_RESPONSE)
 profile_tag: list[str | Enum] = ["Profile & Vehicles"]
 consent_tag: list[str | Enum] = ["Auth & 152-FZ"]
 
@@ -34,21 +42,32 @@ async def profile(principal: AuthUser, connection: Db) -> UserProfileResponse:
     "",
     tags=consent_tag,
     operation_id="deleteMyAccount",
-    responses={code: {"model": ErrorResponse} for code in (400, 401)},
+    responses={code: {"model": ErrorResponse} for code in (400, 401, 409)},
 )
 async def delete_profile(
     body: AccountDeletionRequest,
-    _key: MutationKey,
-    principal: AuthUser,
+    key: MutationKey,
+    session: SignedAccess,
     connection: Db,
     settings: AppSettings,
 ) -> AccountDeletionReceiptResponse:
-    return await erase_account(
+    principal = session.principal
+    secret = deletion_secret(settings)
+    return await replay_mutation(
         connection,
-        settings,
-        principal.user_id,
-        body.deletion_reason,
-        session_id=principal.session_id,
+        scope=deletion_hash(secret, principal.session_id),
+        key=key,
+        operation="deleteMyAccount",
+        payload=body.model_dump(mode="json"),
+        execute=lambda: erase_account(
+            connection,
+            settings,
+            principal.user_id,
+            body.deletion_reason,
+            session_id=principal.session_id,
+        ),
+        model=AccountDeletionReceiptResponse,
+        encryption_key=secret.hex(),
     )
 
 
@@ -56,10 +75,25 @@ async def delete_profile(
     "",
     tags=profile_tag,
     operation_id="updateMyProfile",
-    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 422)},
+    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 409, 422)},
 )
 async def update_profile(
-    body: UpdateUserProfileRequest, _key: MutationKey, principal: AuthUser, connection: Db
+    body: UpdateUserProfileRequest, key: MutationKey, principal: AuthUser, connection: Db
+) -> UserProfileResponse:
+    return await replay_mutation(
+        connection,
+        scope=str(principal.user_id),
+        key=key,
+        operation="updateMyProfile",
+        payload=body.model_dump(mode="json", exclude_unset=True),
+        execute=lambda: _update_profile(body, principal, connection),
+        model=UserProfileResponse,
+        user_id=principal.user_id,
+    )
+
+
+async def _update_profile(
+    body: UpdateUserProfileRequest, principal: AuthUser, connection: Db
 ) -> UserProfileResponse:
     user_id = principal.user_id
     async with connection.transaction():

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Query
 
 from app.api.dependencies import AuthUser, Db, MutationKey
 from app.api.errors import ErrorResponse
-from app.api.v1 import API_PREFIX
+from app.api.v1 import API_PREFIX, RATE_LIMIT_RESPONSE
 from app.api.v1.auth_models import UserProfileResponse
 from app.api.v1.ledger_shop_models import (
     CreateShopOrderRequest,
@@ -17,7 +17,7 @@ from app.api.v1.ledger_shop_models import (
 from app.application import ledger_shop_service
 from app.infrastructure.db.repositories import ledger_shop_repo
 
-router = APIRouter(prefix=API_PREFIX, tags=["Ledger & Shop"])
+router = APIRouter(prefix=API_PREFIX, tags=["Ledger & Shop"], responses=RATE_LIMIT_RESPONSE)
 Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0)]
 READ_ERRORS: dict[int | str, dict[str, type[ErrorResponse]]] = {

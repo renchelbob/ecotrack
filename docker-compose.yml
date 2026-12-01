@@ -7,7 +7,6 @@ services:
   db:
     image: postgis/postgis:17-3.5-alpine
     restart: unless-stopped
-    cpuset: "${ECOTRACK_POSTGRES_CPUSET:-}"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-ecotrack}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ecotrack_dev_password_2026}
@@ -77,11 +76,12 @@ services:
       target: runtime
     image: ecotrack-api:latest
     restart: unless-stopped
-    cpuset: "${ECOTRACK_API_CPUSET:-}"
     env_file:
       - path: .env
         required: false
-    environment: *database-environment
+    environment:
+      <<: *database-environment
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,${ECOTRACK_BRIDGE_GATEWAY:-172.30.239.1}}
     ports:
       - "${API_BIND_HOST:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"
     volumes:
@@ -150,3 +150,7 @@ volumes:
 networks:
   ecotrack_internal:
     driver: bridge
+    ipam:
+      config:
+        - subnet: ${ECOTRACK_BRIDGE_SUBNET:-172.30.239.0/28}
+          gateway: ${ECOTRACK_BRIDGE_GATEWAY:-172.30.239.1}

@@ -89,7 +89,7 @@ async def _issue_session(
         user_id,
     )
     if google and not settings.academic_lab_allow_google_oauth:
-        raise CatalogException("OAUTH_PROVIDER_UNAVAILABLE")
+        raise CatalogException("REFRESH_TOKEN_EXPIRED_OR_REVOKED")
     refresh = secrets.token_urlsafe(32)
     refresh_hash = token_hash(refresh)
     now = datetime.now(UTC)

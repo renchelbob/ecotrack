@@ -12,7 +12,7 @@ from pydantic import SecretStr
 
 from app.config import Settings
 from app.etl import mos_ru_ingestor
-from app.infrastructure.oauth import google_provider, yandex_provider
+from app.infrastructure.oauth import google_provider, vk_provider, yandex_provider
 from app.infrastructure.push.fcm_provider import FcmPushProvider, ServiceAccount
 
 
@@ -56,6 +56,32 @@ async def test_yandex_exchange_passes_pkce_and_reads_subject(
     identity = await yandex_provider.exchange_yandex_code(settings, "test-code", "v" * 43)
     assert (identity.subject, identity.display_name) == ("test-yandex", "Test user")
     assert calls == ["oauth.yandex.ru", "login.yandex.ru"]
+
+
+@pytest.mark.asyncio
+async def test_vk_exchange_uses_callback_device_and_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    access = uuid4().hex
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "id.vk.ru"
+        assert request.url.params["client_id"] == "12345"
+        fields = parse_qs(request.content.decode())
+        if request.url.path == "/oauth2/auth":
+            assert request.url.params["device_id"] == "vk-device"
+            assert request.url.params["state"] == "verified-state"
+            assert request.url.params["code_verifier"] == "v" * 43
+            assert fields["code"] == ["test-code"]
+            return httpx.Response(200, json={"access_token": access, "state": "verified-state"})
+        assert request.url.path == "/oauth2/user_info"
+        assert fields["access_token"] == [access]
+        return httpx.Response(200, json={"user": {"user_id": 345, "first_name": "Test"}})
+
+    _mock_async_transport(monkeypatch, handler)
+    settings = Settings(database_url="postgresql://localhost/ecotrack", vk_oauth_client_id="12345")
+    identity = await vk_provider.exchange_vk_code(
+        settings, "test-code", "v" * 43, device_id="vk-device", state="verified-state"
+    )
+    assert (identity.subject, identity.display_name) == ("345", "Test")
 
 
 @pytest.mark.asyncio

@@ -21,10 +21,7 @@ async def load_shop_user(connection: asyncpg.Connection, user_id: UUID) -> async
         """
         SELECT id, points_balance, lifetime_points_earned, streak_freeze_count, current_streak_days,
                last_active_local_date, is_152fz_consent_active, requires_formal_phone,
-               COALESCE((
-                   SELECT timezone_offset_minutes FROM daily_step_summaries
-                   WHERE user_id = $1 ORDER BY activity_date DESC LIMIT 1
-               ), 180) AS timezone_offset
+               backend_internal.current_timezone_offset(id) AS timezone_offset
         FROM users WHERE id = $1
         """,
         user_id,

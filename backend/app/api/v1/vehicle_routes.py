@@ -6,7 +6,7 @@ from fastapi import APIRouter, Response
 
 from app.api.dependencies import AuthUser, Db, MutationKey
 from app.api.errors import CatalogException, ErrorResponse
-from app.api.v1 import API_PREFIX
+from app.api.v1 import API_PREFIX, RATE_LIMIT_RESPONSE
 from app.api.v1.auth_models import UserVehicleResponse
 from app.api.v1.vehicle_models import (
     TransportPresetItem,
@@ -15,9 +15,10 @@ from app.api.v1.vehicle_models import (
 )
 from app.application.activity_service import assert_activity_access
 from app.domain.vehicle_emissions import FUEL_GRAMS_PER_UNIT
+from app.infrastructure.db.idempotency import replay_mutation
 from app.infrastructure.db.repositories.user_repo import lock_user
 
-router = APIRouter(prefix=API_PREFIX, tags=["Profile & Vehicles"])
+router = APIRouter(prefix=API_PREFIX, tags=["Profile & Vehicles"], responses=RATE_LIMIT_RESPONSE)
 
 
 async def _check_access(connection: asyncpg.Connection, user_id: UUID) -> None:
@@ -52,10 +53,25 @@ async def get_vehicle(principal: AuthUser, connection: Db) -> UserVehicleRespons
 @router.put(
     "/users/me/vehicle",
     operation_id="upsertMyVehicle",
-    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 422)},
+    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 409, 422)},
 )
 async def save_vehicle(
-    body: UpsertUserVehicleRequest, _key: MutationKey, principal: AuthUser, connection: Db
+    body: UpsertUserVehicleRequest, key: MutationKey, principal: AuthUser, connection: Db
+) -> UserVehicleResponse:
+    return await replay_mutation(
+        connection,
+        scope=str(principal.user_id),
+        key=key,
+        operation="upsertMyVehicle",
+        payload=body.model_dump(mode="json"),
+        execute=lambda: _save_vehicle(body, principal, connection),
+        model=UserVehicleResponse,
+        user_id=principal.user_id,
+    )
+
+
+async def _save_vehicle(
+    body: UpsertUserVehicleRequest, principal: AuthUser, connection: Db
 ) -> UserVehicleResponse:
     consumption = Decimal(str(body.consumption_per_100km)).quantize(
         Decimal(".01"), rounding=ROUND_HALF_UP
@@ -103,14 +119,27 @@ async def save_vehicle(
     "/users/me/vehicle",
     operation_id="deleteMyVehicle",
     status_code=204,
-    responses={code: {"model": ErrorResponse} for code in (400, 401, 403)},
+    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 409)},
 )
-async def delete_vehicle(_key: MutationKey, principal: AuthUser, connection: Db) -> Response:
+async def delete_vehicle(key: MutationKey, principal: AuthUser, connection: Db) -> Response:
+    await replay_mutation(
+        connection,
+        scope=str(principal.user_id),
+        key=key,
+        operation="deleteMyVehicle",
+        payload=None,
+        execute=lambda: _delete_vehicle(principal, connection),
+        model=None,
+        user_id=principal.user_id,
+    )
+    return Response(status_code=204)
+
+
+async def _delete_vehicle(principal: AuthUser, connection: Db) -> None:
     async with connection.transaction():
         await lock_user(connection, principal.user_id, session_id=principal.session_id)
         await _check_access(connection, principal.user_id)
         await connection.execute("DELETE FROM user_vehicles WHERE user_id = $1", principal.user_id)
-    return Response(status_code=204)
 
 
 @router.get(

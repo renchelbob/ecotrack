@@ -5,7 +5,7 @@ from fastapi import APIRouter, Response
 
 from app.api.dependencies import AuthUser, Db, MutationKey, SignedAccess
 from app.api.errors import ErrorResponse
-from app.api.v1 import API_PREFIX
+from app.api.v1 import API_PREFIX, RATE_LIMIT_RESPONSE
 from app.api.v1.activity_models import DailyActivitySummaryResponse, SyncDailyStepsRequest
 from app.api.v1.route_models import (
     DailyActivityDetailResponse,
@@ -20,8 +20,11 @@ from app.application.route_service import (
     remove_allocation,
     save_allocations,
 )
+from app.infrastructure.db.idempotency import replay_mutation
 
-router = APIRouter(prefix=f"{API_PREFIX}/activity", tags=["Activity & Hybrid CO2"])
+router = APIRouter(
+    prefix=f"{API_PREFIX}/activity", tags=["Activity & Hybrid CO2"], responses=RATE_LIMIT_RESPONSE
+)
 
 
 @router.put(
@@ -71,24 +74,37 @@ async def replace_daily_allocations(
     user: AuthUser,
     connection: Db,
 ) -> DailyActivityDetailResponse:
-    return await save_allocations(
+    return await replay_mutation(
         connection,
-        user.user_id,
-        activity_date,
-        body.allocations,
+        scope=str(user.user_id),
         key=key,
-        session_id=user.session_id,
+        operation="replaceDailyRouteAllocations",
+        payload={"activity_date": activity_date.isoformat(), **body.model_dump(mode="json")},
+        execute=lambda: save_allocations(
+            connection, user.user_id, activity_date, body.allocations, session_id=user.session_id
+        ),
+        model=DailyActivityDetailResponse,
+        user_id=user.user_id,
     )
 
 
 @router.delete(
     "/daily/{activity_date}/allocations/{allocation_id}",
     operation_id="deleteRouteSegmentAllocation",
-    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 404)},
+    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 404, 409)},
 )
 async def delete_daily_allocation(
-    activity_date: date, allocation_id: UUID, _key: MutationKey, user: AuthUser, connection: Db
+    activity_date: date, allocation_id: UUID, key: MutationKey, user: AuthUser, connection: Db
 ) -> DailyActivityDetailResponse:
-    return await remove_allocation(
-        connection, user.user_id, activity_date, allocation_id, session_id=user.session_id
+    return await replay_mutation(
+        connection,
+        scope=str(user.user_id),
+        key=key,
+        operation="deleteRouteSegmentAllocation",
+        payload={"activity_date": activity_date.isoformat(), "allocation_id": str(allocation_id)},
+        execute=lambda: remove_allocation(
+            connection, user.user_id, activity_date, allocation_id, session_id=user.session_id
+        ),
+        model=DailyActivityDetailResponse,
+        user_id=user.user_id,
     )

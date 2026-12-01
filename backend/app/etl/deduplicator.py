@@ -37,6 +37,13 @@ async def import_record(
     record: SourceRecord,
     bounds: tuple[float, float, float, float],
 ) -> bool:
+    point_class = record.point_class
+    if (
+        "фандомат" in record.title.casefold()
+        or record.raw_tags.get("vending") == "bottle_return"
+        or record.raw_tags.get("recycling_type") == "machine"
+    ):
+        point_class = "fandomat"
     source_id = await connection.fetchval(
         """
         WITH shape AS (
@@ -56,7 +63,7 @@ async def import_record(
         record.source,
         record.external_id,
         LICENSES[record.source],
-        record.raw_tags,
+        {**record.raw_tags, "ecotrack_point_class": point_class},
         record.geometry,
         *bounds,
     )
@@ -70,7 +77,12 @@ async def import_record(
         LEFT JOIN point_source_links own
           ON own.source_record_id = s.id AND own.waste_point_id = w.id
         WHERE s.id = $1 AND w.status <> 'removed'
-          AND $2::text = CASE
+          AND $2::text = COALESCE((
+              SELECT src.raw_tags->>'ecotrack_point_class'
+              FROM point_source_links l JOIN rso_source_records src ON src.id = l.source_record_id
+              WHERE l.waste_point_id = w.id AND src.raw_tags ? 'ecotrack_point_class'
+              ORDER BY (l.source_record_id = s.id) DESC, l.source_record_id LIMIT 1
+          ), CASE
               WHEN w.accepted_fractions = ARRAY['general_bin']::waste_fraction_code[]
                   THEN 'general'
               WHEN w.title ILIKE '%Фандомат%' OR EXISTS (
@@ -82,13 +94,14 @@ async def import_record(
               WHEN w.accepted_fractions <@ ARRAY['batteries', 'hazardous']::waste_fraction_code[]
                   THEN 'hazardous'
               ELSE 'recycling'
-          END
+          END)
           AND ($2 <> 'hazardous' OR w.accepted_fractions && $3::waste_fraction_code[])
-        ORDER BY (own.source_record_id IS NOT NULL) DESC, w.geog <-> s.geom::geography, w.id
+        ORDER BY (own.source_record_id IS NOT NULL) DESC,
+                 ST_Distance(w.geog, s.geom::geography, false), w.id
         LIMIT 1
         """,
         source_id,
-        record.point_class,
+        point_class,
         record.fractions,
     )
     if point is None:

@@ -87,18 +87,13 @@ FROM (
 """
 
 
-async def route_context(
-    connection: asyncpg.Connection, user_id: UUID, activity_date: date
-) -> asyncpg.Record:
+async def route_context(connection: asyncpg.Connection, user_id: UUID) -> asyncpg.Record:
     user = await connection.fetchrow(
         """
         SELECT u.id, u.stride_length_cm, u.points_balance, u.requires_formal_phone,
                u.is_152fz_consent_active, u.daily_co2_goal_grams, u.last_active_local_date,
                u.current_streak_days, u.longest_streak_days, u.streak_freeze_count,
-               COALESCE((SELECT timezone_offset_minutes FROM daily_step_summaries
-                         WHERE user_id = u.id AND activity_date = $2),
-                        (SELECT timezone_offset_minutes FROM daily_step_summaries
-                         WHERE user_id = u.id ORDER BY activity_date DESC LIMIT 1), 180) AS offset,
+               backend_internal.current_timezone_offset(u.id) AS offset,
                COALESCE((SELECT action <> 'revoked'
                               AND (consent_scope->>'background_geolocation')::boolean
                          FROM fz152_consent_journal WHERE user_id = u.id
@@ -106,7 +101,6 @@ async def route_context(
         FROM users u WHERE u.id = $1
         """,
         user_id,
-        activity_date,
     )
     if user is None:
         raise CatalogException("AUTH_TOKEN_INVALID")

@@ -1,6 +1,7 @@
 import asyncio
 import os
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4, uuid7
@@ -9,14 +10,9 @@ import asyncpg
 import jwt
 import pytest
 import schemathesis
-import yaml
 from hypothesis import settings
 from schemathesis.checks import content_type_conformance, response_schema_conformance
 from schemathesis.checks import status_code_conformance
-from starlette.applications import Starlette
-from starlette.requests import Request
-from starlette.responses import JSONResponse
-from starlette.routing import Mount, Route
 
 from app.api.v1 import auth_routes
 from app.application.auth_service import token_hash
@@ -26,10 +22,12 @@ from app.main import app
 
 pytestmark = pytest.mark.skipif("TEST_DATABASE_URL" not in os.environ, reason="requires PostGIS")
 CONTRACT = Path(__file__).resolve().parents[3] / "contracts" / "openapi.yaml"
+SCHEMA = schemathesis.openapi.from_path(CONTRACT)
+SCHEMA.app = app
 
 
-@pytest.fixture
-def access_token(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+@contextmanager
+def seeded_account(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     dsn = os.environ["TEST_DATABASE_URL"]
     secret = uuid4().hex + uuid4().hex
     user_id = uuid4()
@@ -38,6 +36,7 @@ def access_token(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     subject = f"schemathesis-{uuid4()}"
     suffix = uuid4().hex.upper()
     monkeypatch.setenv("DATABASE_URL", dsn)
+    monkeypatch.setenv("DB_POOL_MIN_SIZE", "0")
     monkeypatch.setenv("JWT_SECRET_KEY", secret)
     monkeypatch.setenv("FZ152_DELETION_HMAC_SECRET", uuid4().hex + uuid4().hex)
     monkeypatch.setenv("ACADEMIC_LAB_ALLOW_GOOGLE_OAUTH", "false")
@@ -117,28 +116,16 @@ def access_token(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
         asyncio.run(clean())
 
 
-@pytest.fixture
-def api_schema(access_token: str):
-    async def canonical_schema(_request: Request) -> JSONResponse:
-        return JSONResponse(yaml.safe_load(CONTRACT.read_text(encoding="utf-8")))
-
-    # Use the canonical input document and forward generated calls to the actual API.
-    harness = Starlette(
-        routes=[Route("/__test_schema.json", canonical_schema), Mount("/", app)],
-        lifespan=lambda _: app.router.lifespan_context(app),
-    )
-    return schemathesis.openapi.from_asgi("/__test_schema.json", harness)
-
-
-@schemathesis.pytest.from_fixture("api_schema").parametrize()
+@SCHEMA.parametrize()
 @settings(max_examples=10, deadline=None)
-def test_generated_cases_follow_contract(case: schemathesis.Case, access_token: str) -> None:
-    headers = {"Authorization": f"Bearer {access_token}"}
-    if case.method.upper() in {"POST", "PUT", "PATCH", "DELETE"} and any(
-        name.lower() == "idempotency-key" for name in (case.headers or {})
-    ):
-        headers["Idempotency-Key"] = str(uuid7())
-    response = case.call(headers=headers)
+def test_generated_cases_follow_contract(case: schemathesis.Case) -> None:
+    with pytest.MonkeyPatch.context() as monkeypatch, seeded_account(monkeypatch) as access_token:
+        headers = {"Authorization": f"Bearer {access_token}"}
+        if case.method.upper() in {"POST", "PUT", "PATCH", "DELETE"} and any(
+            name.lower() == "idempotency-key" for name in (case.headers or {})
+        ):
+            headers["Idempotency-Key"] = str(uuid7())
+        response = case.call(headers=headers)
     case.validate_response(
         response,
         checks=[status_code_conformance, content_type_conformance, response_schema_conformance],
