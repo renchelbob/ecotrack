@@ -1,5 +1,5 @@
-from collections.abc import AsyncIterator
-from contextlib import suppress
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager, suppress
 from functools import lru_cache
 from ipaddress import IPv4Address, IPv6Address, ip_address
 from time import time
@@ -8,7 +8,7 @@ from uuid import UUID
 
 import asyncpg
 import jwt
-from fastapi import Depends, Header, Request
+from fastapi import Depends, FastAPI, Header, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import AfterValidator
 
@@ -25,9 +25,9 @@ async def get_settings(request: Request) -> Settings:
     return request.app.state.settings
 
 
-async def get_database_pool(request: Request) -> asyncpg.Pool:
+async def get_database_pool(app: FastAPI) -> asyncpg.Pool:
     # Lazily start the pool so the liveness probe survives a database outage.
-    state = request.app.state
+    state = app.state
     existing: asyncpg.Pool | None = state.db_pool
     if existing is not None:
         return existing
@@ -39,13 +39,19 @@ async def get_database_pool(request: Request) -> asyncpg.Pool:
         return pool
 
 
-async def get_connection(request: Request) -> AsyncIterator[asyncpg.Connection]:
+@asynccontextmanager
+async def database_connection(app: FastAPI) -> AsyncGenerator[asyncpg.Connection]:
     try:
-        pool = await get_database_pool(request)
+        pool = await get_database_pool(app)
         async with pool.acquire(timeout=5) as connection:
             yield cast(asyncpg.Connection, connection)
     except (OSError, TimeoutError, asyncpg.PostgresConnectionError, asyncpg.InterfaceError) as exc:
         raise CatalogException("DATABASE_UNAVAILABLE") from exc
+
+
+async def get_connection(request: Request) -> AsyncIterator[asyncpg.Connection]:
+    async with database_connection(request.app) as connection:
+        yield connection
 
 
 Db = Annotated[asyncpg.Connection, Depends(get_connection)]

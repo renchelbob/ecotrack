@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from time import sleep
 from typing import cast
 
 import httpx
@@ -7,6 +8,30 @@ from app.etl.deduplicator import PointClass, SourceRecord
 from app.etl.osm_pbf_ingestor import text_field
 
 PAGE_SIZE = 500
+RETRY_DELAYS = (1, 2, 4)
+
+
+def _read_page(client: httpx.Client, dataset_id: int, api_key: str, offset: int) -> list[object]:
+    url = f"https://apidata.mos.ru/v1/datasets/{dataset_id}/rows"
+    params = {"api_key": api_key, "$top": PAGE_SIZE, "$skip": offset}
+    try:
+        response = client.get(url, params=params)
+        for delay in RETRY_DELAYS:
+            if response.status_code != 429 and response.status_code < 500:
+                break
+            sleep(delay)
+            response = client.get(url, params=params)
+    except httpx.RequestError:
+        raise RuntimeError("Could not connect to the Moscow open-data portal") from None
+    if not response.is_success:
+        raise RuntimeError(f"Moscow open-data portal returned HTTP {response.status_code}")
+    try:
+        rows: object = response.json()
+    except ValueError:
+        raise ValueError("Moscow open-data portal returned invalid JSON") from None
+    if not isinstance(rows, list):
+        raise ValueError("Expected a list of Moscow open-data rows")
+    return cast(list[object], rows)
 
 
 def read_mos_dataset(
@@ -15,19 +40,7 @@ def read_mos_dataset(
     with httpx.Client(timeout=20, follow_redirects=False) as client:
         offset = 0
         while True:
-            try:
-                response = client.get(
-                    f"https://apidata.mos.ru/v1/datasets/{dataset_id}/rows",
-                    params={"api_key": api_key, "$top": PAGE_SIZE, "$skip": offset},
-                )
-            except httpx.RequestError:
-                raise RuntimeError("Could not connect to the Moscow open-data portal") from None
-            if not response.is_success:
-                raise RuntimeError(f"Moscow open-data portal returned HTTP {response.status_code}")
-            rows = response.json()
-            if not isinstance(rows, list):
-                raise ValueError("Expected a list of Moscow open-data rows")
-            batch = cast(list[object], rows)
+            batch = _read_page(client, dataset_id, api_key, offset)
             for value in batch:
                 record = _normalize_row(value, dataset_id, fractions, title_column)
                 if record is not None:
@@ -55,7 +68,7 @@ def _normalize_row(
     point_class: PointClass = "recycling"
     if fractions == ["general_bin"]:
         point_class = "general"
-    elif set(fractions) <= {"batteries", "hazardous"}:
+    elif fractions and set(fractions) <= {"batteries", "hazardous"}:
         point_class = "hazardous"
     return SourceRecord(
         source="data_mos_ru",

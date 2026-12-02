@@ -14,7 +14,8 @@ from app.api.v1.friend_models import (
     LeaderboardEntry,
     WakeupNudgeResponse,
 )
-from app.application.social_service import require_active_account
+from app.application.social_service import lock_active_account, require_active_account
+from app.infrastructure.db.idempotency import replay_mutation
 from app.infrastructure.db.repositories import badge_repo, user_repo
 from app.infrastructure.db.transactions import lock_cross_user_mutations, retry_deadlock
 from app.infrastructure.push.base import PushNotificationProvider
@@ -133,7 +134,6 @@ async def leaderboard(connection: asyncpg.Connection, user_id: UUID) -> FriendsL
     )
 
 
-@retry_deadlock
 async def send_request(
     connection: asyncpg.Connection,
     user_id: UUID,
@@ -142,49 +142,68 @@ async def send_request(
     *,
     session_id: UUID | None = None,
 ) -> FriendshipRecord:
-    async with connection.transaction():
-        await user_repo.lock_user(connection, user_id, session_id=session_id)
-        await require_active_account(connection, user_id)
-        target = await connection.fetchval(
-            """
-            SELECT id FROM users WHERE friend_code = $1
-              AND is_152fz_consent_active AND NOT requires_formal_phone
-            """,
-            friend_code,
-        )
-        if not isinstance(target, UUID):
-            raise CatalogException("FRIEND_CODE_NOT_FOUND")
-        if target == user_id:
-            raise CatalogException("FRIEND_REQUEST_SELF_FORBIDDEN")
-        pair = ":".join(str(uid) for uid in sorted((user_id, target)))
-        await connection.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 4))", pair)
-        existing = await connection.fetchrow(
-            """
-            SELECT * FROM friendships WHERE
-                LEAST(requester_id, addressee_id) = LEAST($1::uuid, $2::uuid)
-                AND GREATEST(requester_id, addressee_id) = GREATEST($1::uuid, $2::uuid)
-            """,
-            user_id,
-            target,
-        )
-        if existing is not None:
-            if existing["status"] == "blocked":
-                raise CatalogException("FRIENDSHIP_BLOCKED")
-            if existing["id"] == key and existing["requester_id"] == user_id:
-                return FriendshipRecord.model_validate(dict(existing))
-            raise CatalogException("FRIENDSHIP_ALREADY_EXISTS")
-        created = await connection.fetchrow(
-            """
-            INSERT INTO friendships (id, requester_id, addressee_id) VALUES ($1, $2, $3)
-            ON CONFLICT DO NOTHING RETURNING *
-            """,
-            key,
-            user_id,
-            target,
-        )
-        if created is None:
-            raise CatalogException("IDEMPOTENCY_KEY_PAYLOAD_MISMATCH")
-        return FriendshipRecord.model_validate(dict(created))
+    return await replay_mutation(
+        connection,
+        scope=str(user_id),
+        key=key,
+        operation="sendFriendRequest",
+        payload={"friend_code": friend_code},
+        execute=lambda: _send_request(connection, user_id, key, friend_code, session_id=session_id),
+        model=FriendshipRecord,
+        user_id=user_id,
+        authorize_replay=lambda: lock_active_account(connection, user_id, session_id=session_id),
+    )
+
+
+async def _send_request(
+    connection: asyncpg.Connection,
+    user_id: UUID,
+    key: UUID,
+    friend_code: str,
+    *,
+    session_id: UUID | None = None,
+) -> FriendshipRecord:
+    await lock_active_account(connection, user_id, session_id=session_id)
+    target = await connection.fetchval(
+        """
+        SELECT id FROM users WHERE friend_code = $1
+          AND is_152fz_consent_active AND NOT requires_formal_phone
+        """,
+        friend_code,
+    )
+    if not isinstance(target, UUID):
+        raise CatalogException("FRIEND_CODE_NOT_FOUND")
+    if target == user_id:
+        raise CatalogException("FRIEND_REQUEST_SELF_FORBIDDEN")
+    pair = ":".join(str(uid) for uid in sorted((user_id, target)))
+    await connection.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 4))", pair)
+    existing = await connection.fetchrow(
+        """
+        SELECT * FROM friendships WHERE
+            LEAST(requester_id, addressee_id) = LEAST($1::uuid, $2::uuid)
+            AND GREATEST(requester_id, addressee_id) = GREATEST($1::uuid, $2::uuid)
+        """,
+        user_id,
+        target,
+    )
+    if existing is not None:
+        if existing["status"] == "blocked":
+            raise CatalogException("FRIENDSHIP_BLOCKED")
+        if existing["id"] == key and existing["requester_id"] == user_id:
+            return FriendshipRecord.model_validate(dict(existing))
+        raise CatalogException("FRIENDSHIP_ALREADY_EXISTS")
+    created = await connection.fetchrow(
+        """
+        INSERT INTO friendships (id, requester_id, addressee_id) VALUES ($1, $2, $3)
+        ON CONFLICT DO NOTHING RETURNING *
+        """,
+        key,
+        user_id,
+        target,
+    )
+    if created is None:
+        raise CatalogException("IDEMPOTENCY_KEY_PAYLOAD_MISMATCH")
+    return FriendshipRecord.model_validate(dict(created))
 
 
 @retry_deadlock

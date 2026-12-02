@@ -22,7 +22,7 @@ from app.api.v1.auth_models import (
     UserProfileResponse,
 )
 from app.application.account_service import deletion_hash, deletion_secret, erase_account
-from app.application.activity_service import assert_activity_access
+from app.application.social_service import lock_active_account
 from app.infrastructure.db.idempotency import replay_mutation
 from app.infrastructure.db.repositories.user_repo import load_profile, lock_user
 
@@ -89,6 +89,9 @@ async def update_profile(
         execute=lambda: _update_profile(body, principal, connection),
         model=UserProfileResponse,
         user_id=principal.user_id,
+        authorize_replay=lambda: lock_active_account(
+            connection, principal.user_id, session_id=principal.session_id
+        ),
     )
 
 
@@ -97,14 +100,7 @@ async def _update_profile(
 ) -> UserProfileResponse:
     user_id = principal.user_id
     async with connection.transaction():
-        await lock_user(connection, user_id, session_id=principal.session_id)
-        user = await connection.fetchrow(
-            "SELECT is_152fz_consent_active, requires_formal_phone FROM users WHERE id = $1",
-            user_id,
-        )
-        if user is None:
-            raise CatalogException("AUTH_TOKEN_INVALID")
-        assert_activity_access(user)
+        await lock_active_account(connection, user_id, session_id=principal.session_id)
         if body.is_gps_tracking_enabled:
             allowed = await connection.fetchval(
                 """

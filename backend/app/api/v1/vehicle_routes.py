@@ -1,7 +1,5 @@
 from decimal import ROUND_HALF_UP, Decimal
-from uuid import UUID
 
-import asyncpg
 from fastapi import APIRouter, Response
 
 from app.api.dependencies import AuthUser, Db, MutationKey
@@ -13,21 +11,11 @@ from app.api.v1.vehicle_models import (
     TransportPresetListResponse,
     UpsertUserVehicleRequest,
 )
-from app.application.activity_service import assert_activity_access
+from app.application.social_service import lock_active_account, require_active_account
 from app.domain.vehicle_emissions import FUEL_GRAMS_PER_UNIT
 from app.infrastructure.db.idempotency import replay_mutation
-from app.infrastructure.db.repositories.user_repo import lock_user
 
 router = APIRouter(prefix=API_PREFIX, tags=["Profile & Vehicles"], responses=RATE_LIMIT_RESPONSE)
-
-
-async def _check_access(connection: asyncpg.Connection, user_id: UUID) -> None:
-    user = await connection.fetchrow(
-        "SELECT is_152fz_consent_active, requires_formal_phone FROM users WHERE id = $1", user_id
-    )
-    if user is None:
-        raise CatalogException("AUTH_TOKEN_INVALID")
-    assert_activity_access(user)
 
 
 @router.get(
@@ -36,7 +24,7 @@ async def _check_access(connection: asyncpg.Connection, user_id: UUID) -> None:
     responses={code: {"model": ErrorResponse} for code in (401, 403, 404)},
 )
 async def get_vehicle(principal: AuthUser, connection: Db) -> UserVehicleResponse:
-    await _check_access(connection, principal.user_id)
+    await require_active_account(connection, principal.user_id)
     row = await connection.fetchrow(
         """
         SELECT id, vehicle_name, fuel, consumption_per_100km, fuel_emission_factor_g_per_unit,
@@ -67,6 +55,9 @@ async def save_vehicle(
         execute=lambda: _save_vehicle(body, principal, connection),
         model=UserVehicleResponse,
         user_id=principal.user_id,
+        authorize_replay=lambda: lock_active_account(
+            connection, principal.user_id, session_id=principal.session_id
+        ),
     )
 
 
@@ -82,8 +73,7 @@ async def _save_vehicle(
     if not vehicle_name:
         raise CatalogException("VALIDATION_ERROR")
     async with connection.transaction():
-        await lock_user(connection, principal.user_id, session_id=principal.session_id)
-        await _check_access(connection, principal.user_id)
+        await lock_active_account(connection, principal.user_id, session_id=principal.session_id)
         row = await connection.fetchrow(
             """
             INSERT INTO user_vehicles (
@@ -131,14 +121,16 @@ async def delete_vehicle(key: MutationKey, principal: AuthUser, connection: Db) 
         execute=lambda: _delete_vehicle(principal, connection),
         model=None,
         user_id=principal.user_id,
+        authorize_replay=lambda: lock_active_account(
+            connection, principal.user_id, session_id=principal.session_id
+        ),
     )
     return Response(status_code=204)
 
 
 async def _delete_vehicle(principal: AuthUser, connection: Db) -> None:
     async with connection.transaction():
-        await lock_user(connection, principal.user_id, session_id=principal.session_id)
-        await _check_access(connection, principal.user_id)
+        await lock_active_account(connection, principal.user_id, session_id=principal.session_id)
         await connection.execute("DELETE FROM user_vehicles WHERE user_id = $1", principal.user_id)
 
 
@@ -148,7 +140,7 @@ async def _delete_vehicle(principal: AuthUser, connection: Db) -> None:
     responses={code: {"model": ErrorResponse} for code in (401, 403)},
 )
 async def list_presets(principal: AuthUser, connection: Db) -> TransportPresetListResponse:
-    await _check_access(connection, principal.user_id)
+    await require_active_account(connection, principal.user_id)
     rows = await connection.fetch(
         """
         SELECT m.mode_code, m.display_name_ru, m.display_name_en, m.is_personal_vehicle_slot,

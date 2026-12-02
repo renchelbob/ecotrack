@@ -64,15 +64,17 @@ async def test_vk_exchange_uses_callback_device_and_state(monkeypatch: pytest.Mo
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.host == "id.vk.ru"
-        assert request.url.params["client_id"] == "12345"
         fields = parse_qs(request.content.decode())
         if request.url.path == "/oauth2/auth":
-            assert request.url.params["device_id"] == "vk-device"
-            assert request.url.params["state"] == "verified-state"
-            assert request.url.params["code_verifier"] == "v" * 43
+            assert not request.url.query
+            assert fields["client_id"] == ["12345"]
+            assert fields["device_id"] == ["vk-device"]
+            assert fields["state"] == ["verified-state"]
+            assert fields["code_verifier"] == ["v" * 43]
             assert fields["code"] == ["test-code"]
             return httpx.Response(200, json={"access_token": access, "state": "verified-state"})
         assert request.url.path == "/oauth2/user_info"
+        assert request.url.params["client_id"] == "12345"
         assert fields["access_token"] == [access]
         return httpx.Response(200, json={"user": {"user_id": 345, "first_name": "Test"}})
 

@@ -1,9 +1,19 @@
+import asyncio
 import re
-from datetime import UTC, datetime, timedelta
+from contextlib import suppress
+from datetime import timedelta
 
+import asyncpg
 from fastapi import APIRouter, Request, Response
 
-from app.api.dependencies import AppSettings, AuthUser, Db, MutationKey, consent_audit_context
+from app.api.dependencies import (
+    AppSettings,
+    AuthUser,
+    Db,
+    MutationKey,
+    consent_audit_context,
+    database_connection,
+)
 from app.api.errors import CatalogException, ErrorResponse
 from app.api.v1 import API_PREFIX, RATE_LIMIT_RESPONSE
 from app.api.v1.auth_models import (
@@ -15,10 +25,11 @@ from app.api.v1.auth_models import (
     UserProfileResponse,
 )
 from app.application.auth_service import refresh_session, sign_in, signing_key, token_hash
-from app.infrastructure.db.idempotency import replay_mutation
+from app.infrastructure.db.idempotency import OAuthExchangeReceipt, replay_mutation
 from app.infrastructure.db.repositories.user_repo import load_profile, lock_user
 from app.infrastructure.oauth.google_provider import exchange_google_code
-from app.infrastructure.oauth.yandex_provider import exchange_yandex_code
+from app.infrastructure.oauth.vk_provider import exchange_vk_code
+from app.infrastructure.oauth.yandex_provider import OAuthIdentity, exchange_yandex_code
 
 router = APIRouter(
     prefix=f"{API_PREFIX}/auth", tags=["Auth & 152-FZ"], responses=RATE_LIMIT_RESPONSE
@@ -34,44 +45,62 @@ async def exchange_oauth(
     body: OAuthExchangeRequest,
     key: MutationKey,
     settings: AppSettings,
-    connection: Db,
     request: Request,
-) -> AuthSessionResponse:
-    secret = signing_key(settings)
-    return await replay_mutation(
-        connection,
-        scope="oauth",
-        key=key,
-        operation="exchangeOAuthCode",
-        payload=body.model_dump(mode="json"),
-        execute=lambda: _exchange_oauth(body, settings, connection, request),
-        model=AuthSessionResponse,
-        response_owner=lambda response: response.user.id,
-        encryption_key=secret,
-        expires_at=datetime.now(UTC) + timedelta(seconds=settings.jwt_access_token_ttl_seconds),
-    )
-
-
-async def _exchange_oauth(
-    body: OAuthExchangeRequest, settings: AppSettings, connection: Db, request: Request
 ) -> AuthSessionResponse:
     if not body.consent_scope.personal_data_152fz:
         raise CatalogException("FZ152_CONSENT_REQUIRED")
-    if body.provider == "yandex":
-        redirect = settings.yandex_oauth_redirect_uri
-        exchange = exchange_yandex_code
-    elif body.provider == "google" and settings.academic_lab_allow_google_oauth:
-        redirect = settings.google_oauth_redirect_uri
-        exchange = exchange_google_code
-    else:
+    if body.provider == "google" and not settings.academic_lab_allow_google_oauth:
         raise CatalogException("OAUTH_PROVIDER_UNAVAILABLE")
+    receipt = OAuthExchangeReceipt(
+        key, body.model_dump(mode="json", exclude_none=True), signing_key(settings)
+    )
+    async with database_connection(request.app) as connection:
+        cached = await receipt.reserve(connection)
+    if cached is not None:
+        return cached
+    try:
+        try:
+            async with asyncio.timeout(15):
+                identity = await _exchange_oauth(body, settings)
+        except TimeoutError as exc:
+            raise CatalogException("OAUTH_PROVIDER_UNAVAILABLE") from exc
+        peer, agent = consent_audit_context(request)
+        async with database_connection(request.app) as connection:
+            return await receipt.complete(
+                connection,
+                lambda: sign_in(connection, settings, body, identity, peer=peer, user_agent=agent),
+                timedelta(seconds=settings.jwt_access_token_ttl_seconds),
+            )
+    except BaseException:
+        # If cleanup cannot reach Postgres, the reservation expires automatically.
+        with suppress(CatalogException, asyncpg.PostgresError):
+            async with database_connection(request.app) as connection:
+                await receipt.abandon(connection)
+        raise
+
+
+async def _exchange_oauth(body: OAuthExchangeRequest, settings: AppSettings) -> OAuthIdentity:
+    redirect = {
+        "yandex": settings.yandex_oauth_redirect_uri,
+        "vk": settings.vk_oauth_redirect_uri,
+        "google": settings.google_oauth_redirect_uri,
+    }[body.provider]
     if body.redirect_uri != redirect or not re.fullmatch(
         r"[A-Za-z0-9._~\-]{43,128}", body.code_verifier
     ):
         raise CatalogException("OAUTH_PKCE_VERIFICATION_FAILED")
-    identity = await exchange(settings, body.authorization_code, body.code_verifier)
-    peer, agent = consent_audit_context(request)
-    return await sign_in(connection, settings, body, identity, peer=peer, user_agent=agent)
+    if body.provider == "vk":
+        if body.device_id is None or body.state is None:
+            raise CatalogException("OAUTH_PKCE_VERIFICATION_FAILED")
+        return await exchange_vk_code(
+            settings,
+            body.authorization_code,
+            body.code_verifier,
+            device_id=body.device_id,
+            state=body.state,
+        )
+    exchange = exchange_yandex_code if body.provider == "yandex" else exchange_google_code
+    return await exchange(settings, body.authorization_code, body.code_verifier)
 
 
 @router.post(
@@ -91,7 +120,16 @@ async def google_phone(
         execute=lambda: _save_google_phone(body, principal, connection),
         model=UserProfileResponse,
         user_id=principal.user_id,
+        authorize_replay=lambda: _lock_google_phone_account(principal, connection),
     )
+
+
+async def _lock_google_phone_account(principal: AuthUser, connection: Db) -> None:
+    await lock_user(connection, principal.user_id, session_id=principal.session_id)
+    if not await connection.fetchval(
+        "SELECT is_152fz_consent_active FROM users WHERE id = $1", principal.user_id
+    ):
+        raise CatalogException("FZ152_CONSENT_REVOKED")
 
 
 async def _save_google_phone(
@@ -99,7 +137,7 @@ async def _save_google_phone(
 ) -> UserProfileResponse:
     user_id = principal.user_id
     async with connection.transaction():
-        await lock_user(connection, user_id, session_id=principal.session_id)
+        await _lock_google_phone_account(principal, connection)
         await connection.execute(
             """
             UPDATE users

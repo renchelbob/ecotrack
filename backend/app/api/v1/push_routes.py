@@ -9,7 +9,7 @@ from app.api.dependencies import AuthUser, Db, MutationKey
 from app.api.errors import CatalogException, ErrorResponse
 from app.api.v1 import API_PREFIX, RATE_LIMIT_RESPONSE
 from app.api.v1.auth_models import ContractModel
-from app.application.social_service import require_active_account
+from app.application.social_service import lock_active_account
 from app.infrastructure.db.idempotency import replay_mutation
 from app.infrastructure.db.repositories.user_repo import lock_user
 
@@ -50,6 +50,9 @@ async def register(
         execute=lambda: _register(body, principal, connection),
         model=PushTokenResponse,
         user_id=principal.user_id,
+        authorize_replay=lambda: lock_active_account(
+            connection, principal.user_id, session_id=principal.session_id
+        ),
     )
 
 
@@ -58,8 +61,7 @@ async def _register(
 ) -> PushTokenResponse:
     user = principal.user_id
     async with connection.transaction():
-        await lock_user(connection, user, session_id=principal.session_id)
-        await require_active_account(connection, user)
+        await lock_active_account(connection, user, session_id=principal.session_id)
         await connection.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended($1, 5))", body.token
         )

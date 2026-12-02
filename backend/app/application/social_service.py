@@ -24,6 +24,13 @@ async def require_active_account(connection: asyncpg.Connection, user_id: UUID) 
     assert_activity_access(user)
 
 
+async def lock_active_account(
+    connection: asyncpg.Connection, user_id: UUID, *, session_id: UUID | None
+) -> None:
+    await user_repo.lock_user(connection, user_id, session_id=session_id)
+    await require_active_account(connection, user_id)
+
+
 async def list_badges(connection: asyncpg.Connection, user_id: UUID) -> BadgesListResponse:
     async with connection.transaction(isolation="repeatable_read", readonly=True):
         await require_active_account(connection, user_id)

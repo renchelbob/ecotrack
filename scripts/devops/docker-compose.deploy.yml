@@ -3,6 +3,18 @@ name: ecotrack-__DEPLOY_ENV__
 x-database-environment: &database-environment
   DATABASE_URL: ${COMPOSE_DATABASE_URL:?COMPOSE_DATABASE_URL is required}
 
+x-service-limits: &service-limits
+  resources:
+    limits:
+      cpus: "1.0"
+      memory: 512M
+
+x-service-logging: &service-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   db:
     image: postgis/postgis:17-3.5-alpine
@@ -16,6 +28,8 @@ services:
       - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
     volumes:
       - ecotrack_pgdata:/var/lib/postgresql/data
+    deploy: *service-limits
+    logging: *service-logging
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
@@ -32,6 +46,8 @@ services:
     environment: *database-environment
     volumes:
       - ./contracts:/contracts:ro
+    deploy: *service-limits
+    logging: *service-logging
     depends_on:
       db:
         condition: service_healthy
@@ -51,6 +67,8 @@ services:
     volumes:
       - ./contracts/error_catalog.json:/app/contracts/error_catalog.json:ro
       - ./secrets:/app/secrets:ro
+    deploy: *service-limits
+    logging: *service-logging
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
       interval: 10s

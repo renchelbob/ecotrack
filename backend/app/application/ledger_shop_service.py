@@ -9,6 +9,7 @@ from app.api.errors import CatalogException
 from app.api.v1.auth_models import UserProfileResponse
 from app.api.v1.ledger_shop_models import CartLineInput, ShopOrderDetail, ShopOrderListResponse
 from app.application.activity_service import assert_activity_access
+from app.application.social_service import lock_active_account
 from app.infrastructure.db.idempotency import claim_in_flight_key, replay_mutation
 from app.infrastructure.db.repositories import badge_repo, ledger_shop_repo, social_repo, user_repo
 from app.infrastructure.db.transactions import lock_cross_user_mutations, retry_deadlock
@@ -267,6 +268,9 @@ async def activate_freeze(
             execute=lambda: _activate_freeze(connection, user_id, session_id),
             model=UserProfileResponse,
             user_id=user_id,
+            authorize_replay=lambda: lock_active_account(
+                connection, user_id, session_id=session_id
+            ),
             fail_if_busy=True,
         )
     return await _activate_freeze(connection, user_id, session_id)

@@ -20,6 +20,7 @@ from app.application.route_service import (
     remove_allocation,
     save_allocations,
 )
+from app.application.social_service import lock_active_account
 from app.infrastructure.db.idempotency import replay_mutation
 
 router = APIRouter(
@@ -85,6 +86,9 @@ async def replace_daily_allocations(
         ),
         model=DailyActivityDetailResponse,
         user_id=user.user_id,
+        authorize_replay=lambda: lock_active_account(
+            connection, user.user_id, session_id=user.session_id
+        ),
     )
 
 
@@ -107,4 +111,7 @@ async def delete_daily_allocation(
         ),
         model=DailyActivityDetailResponse,
         user_id=user.user_id,
+        authorize_replay=lambda: lock_active_account(
+            connection, user.user_id, session_id=user.session_id
+        ),
     )

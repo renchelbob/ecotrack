@@ -3,8 +3,23 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 
+from app import main
 from app.api import rate_limit
 from app.main import app
+
+
+@pytest.fixture(autouse=True)
+def configure_api_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JWT_SECRET_KEY", "j" * 32)
+    monkeypatch.setenv("FZ152_DELETION_HMAC_SECRET", "h" * 32)
+
+
+@pytest.mark.parametrize("name", ["JWT_SECRET_KEY", "FZ152_DELETION_HMAC_SECRET"])
+def test_startup_rejects_short_secrets(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://invalid:invalid@127.0.0.1:1/invalid")
+    monkeypatch.setenv(name, "x" * 31)
+    with pytest.raises(ValueError, match=f"{name} must be at least 32 bytes"), TestClient(app):
+        pytest.fail("Application lifespan started with an invalid secret")
 
 
 def test_probes_when_postgres_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -13,11 +28,28 @@ def test_probes_when_postgres_is_unavailable(monkeypatch: pytest.MonkeyPatch) ->
         health = client.get("/healthz")
         assert health.status_code == 200
         assert health.json()["status"] == "ok"
-        readiness = client.get("/readyz")
+        readiness = client.get("/readyz", headers={"X-Request-Id": "readiness-test-1"})
         assert readiness.status_code == 503
         payload = readiness.json()
         assert payload["error_code"] == "DATABASE_UNAVAILABLE"
         assert set(payload) == {"error_code", "message", "details", "trace_id", "timestamp"}
+        assert payload["trace_id"] == readiness.headers["X-Request-Id"] == "readiness-test-1"
+
+
+def test_unexpected_error_logs_the_returned_trace_id(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://invalid:invalid@127.0.0.1:1/invalid")
+
+    async def raise_unexpected_error(_app: object) -> None:
+        raise RuntimeError("Unexpected test error")
+
+    monkeypatch.setattr(main, "get_database_pool", raise_unexpected_error)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/readyz", headers={"X-Request-Id": "unexpected-test-1"})
+    assert response.status_code == 500
+    assert response.json()["trace_id"] == response.headers["X-Request-Id"] == "unexpected-test-1"
+    assert "trace_id=unexpected-test-1" in caplog.text
 
 
 @pytest.mark.skipif("TEST_DATABASE_URL" not in os.environ, reason="requires real PostGIS")

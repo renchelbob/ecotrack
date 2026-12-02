@@ -5,6 +5,8 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from threading import Event
+from urllib.parse import parse_qs
 from uuid import UUID, uuid4, uuid7
 
 import asyncpg
@@ -24,8 +26,10 @@ from app.application.activity_service import sync_steps
 from app.application.auth_service import AccessSession, Principal
 from app.application.ledger_shop_service import checkout
 from app.config import Settings
+from app.infrastructure.db.idempotency import purge_expired_receipts
 from app.infrastructure.db.pool import configure_connection
 from app.infrastructure.db.repositories.user_repo import load_profile, lock_user
+from app.infrastructure.oauth import vk_provider
 from app.infrastructure.oauth.yandex_provider import OAuthIdentity
 from app.main import app
 
@@ -63,8 +67,16 @@ def validate_contract_response():
 
 
 @pytest.fixture
+def vk_subject() -> int:
+    return uuid4().int % 10**15 + 1
+
+
+@pytest.fixture
 def oauth_client(
-    monkeypatch: pytest.MonkeyPatch, validate_contract_response
+    monkeypatch: pytest.MonkeyPatch,
+    validate_contract_response,
+    request: pytest.FixtureRequest,
+    vk_subject: int,
 ) -> Iterator[TestClient]:
     dsn = os.environ["TEST_DATABASE_URL"]
     subject = f"test-yandex-{uuid4()}"
@@ -72,6 +84,10 @@ def oauth_client(
     monkeypatch.setenv("JWT_SECRET_KEY", uuid4().hex + uuid4().hex)
     monkeypatch.setenv("FZ152_DELETION_HMAC_SECRET", uuid4().hex + uuid4().hex)
     monkeypatch.setenv("PUSH_PROVIDER_BACKEND", "noop")
+    monkeypatch.setenv("VK_OAUTH_CLIENT_ID", "123456")
+    if getattr(request, "param", None) == 1:
+        monkeypatch.setenv("DB_POOL_MIN_SIZE", "0")
+        monkeypatch.setenv("DB_POOL_MAX_SIZE", "1")
 
     async def exchange(_settings: Settings, code: str, _verifier: str) -> OAuthIdentity:
         identity = f"{subject}-second" if code == "second-provider-code" else subject
@@ -94,13 +110,14 @@ def oauth_client(
                         """
                         DELETE FROM users WHERE id IN (
                             SELECT user_id FROM user_oauth_identities
-                            WHERE provider_subject_id IN ($1, $2)
+                            WHERE provider_subject_id IN ($1, $2, $3)
                         )
                         RETURNING ARRAY(SELECT challenge_id FROM shared_forest_contributions
                                         WHERE user_id = users.id) AS challenge_ids
                         """,
                         subject,
                         f"{subject}-second",
+                        str(vk_subject),
                     )
                     weeks = {week for row in deleted for week in row["challenge_ids"]}
                     if weeks:
@@ -121,14 +138,15 @@ def oauth_client(
         asyncio.run(clean_up())
 
 
-def exchange(
+def oauth_request(
     client: TestClient,
     code: str = "provider-code",
     provider: str = "yandex",
     *,
     key: str | None = None,
-) -> dict[str, object]:
-    response = client.post(
+    **provider_fields: str | None,
+) -> httpx.Response:
+    return client.post(
         "/api/v1/auth/oauth/exchange",
         headers={"Idempotency-Key": key or str(uuid7())},
         json={
@@ -143,8 +161,19 @@ def exchange(
                 "health_steps_sensor": True,
                 "background_geolocation": False,
             },
+            **provider_fields,
         },
     )
+
+
+def exchange(
+    client: TestClient,
+    code: str = "provider-code",
+    provider: str = "yandex",
+    *,
+    key: str | None = None,
+) -> dict[str, object]:
+    response = oauth_request(client, code, provider, key=key)
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -160,6 +189,94 @@ def test_oauth_exchange_replays_without_redeeming_code(
 
     monkeypatch.setattr(auth_routes, "exchange_yandex_code", redeemed)
     assert exchange(oauth_client, key=key) == response
+
+
+@pytest.mark.parametrize("oauth_client", [1], indirect=True)
+def test_oauth_provider_wait_does_not_hold_database_connection(
+    oauth_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = str(uuid7())
+    started, release = Event(), Event()
+    exchange_code = auth_routes.exchange_yandex_code
+
+    async def slow_exchange(settings: Settings, code: str, verifier: str) -> OAuthIdentity:
+        started.set()
+        assert await asyncio.to_thread(release.wait, 10)
+        return await exchange_code(settings, code, verifier)
+
+    monkeypatch.setattr(auth_routes, "exchange_yandex_code", slow_exchange)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        call = executor.submit(oauth_request, oauth_client, key=key)
+        try:
+            assert started.wait(5)
+            assert oauth_client.get("/readyz").status_code == 200
+            duplicate = oauth_request(oauth_client, key=key)
+            assert duplicate.status_code == 409
+            assert duplicate.json()["error_code"] == "IDEMPOTENCY_IN_FLIGHT"
+        finally:
+            release.set()
+        assert call.result(timeout=5).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "token_payload", [{"access_token": "vk-token", "state": "vk-state"}, None, [], 42]
+)
+def test_vk_exchange_through_http(
+    oauth_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    vk_subject: int,
+    token_payload: object,
+) -> None:
+    calls: list[str] = []
+
+    def vk_response(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        calls.append(request.url.path)
+        if request.url.path == "/oauth2/auth":
+            assert not request.url.query
+            assert parse_qs(request.content.decode()) == {
+                "grant_type": ["authorization_code"],
+                "client_id": ["123456"],
+                "redirect_uri": ["ecotrack://auth/callback"],
+                "code": ["provider-code"],
+                "code_verifier": ["x" * 43],
+                "device_id": ["vk-device"],
+                "state": ["vk-state"],
+            }
+            return (
+                httpx.Response(200, json=token_payload)
+                if token_payload is not None
+                else (httpx.Response(200, content=b"null"))
+            )
+        assert request.url.params["client_id"] == "123456"
+        assert parse_qs(request.content.decode()) == {"access_token": ["vk-token"]}
+        return httpx.Response(200, json={"user": {"user_id": vk_subject, "first_name": "VK User"}})
+
+    async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        vk_provider.httpx,
+        "AsyncClient",
+        lambda **kwargs: async_client(transport=httpx.MockTransport(vk_response), **kwargs),
+    )
+    key = str(uuid7())
+    fields = {"device_id": "vk-device", "state": "vk-state"}
+    response = oauth_request(oauth_client, provider="vk", key=key, **fields)
+    if not isinstance(token_payload, dict):
+        assert response.status_code == 503
+        assert response.json()["error_code"] == "OAUTH_PROVIDER_UNAVAILABLE"
+        assert calls == ["/oauth2/auth"]
+        return
+    assert response.status_code == 200, response.text
+    assert response.json()["user"]["display_name"] == "VK User"
+    assert oauth_request(oauth_client, provider="vk", key=key, **fields).json() == response.json()
+    assert calls == ["/oauth2/auth", "/oauth2/user_info"]
+
+
+def test_vk_exchange_rejects_explicit_null_callback_state(oauth_client: TestClient) -> None:
+    response = oauth_request(oauth_client, provider="vk", device_id="vk-device", state=None)
+    assert response.status_code == 422
+    assert response.json()["error_code"] == "VALIDATION_ERROR"
+    assert response.json()["details"][0]["field"] == "body.state"
 
 
 def test_profile_replay_preserves_a_newer_change(oauth_client: TestClient) -> None:
@@ -179,6 +296,46 @@ def test_profile_replay_preserves_a_newer_change(oauth_client: TestClient) -> No
     mismatch = oauth_client.patch(path, headers=headers, json={"display_name": "New name"})
     assert mismatch.status_code == 409
     assert mismatch.json()["error_code"] == "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
+
+
+def test_profile_receipt_expires_and_is_purged(oauth_client: TestClient) -> None:
+    session = exchange(oauth_client)
+    key = uuid7()
+    headers = {"Authorization": f"Bearer {session['access_token']}", "Idempotency-Key": str(key)}
+    path = "/api/v1/users/me"
+    response = oauth_client.patch(path, headers=headers, json={"display_name": "First name"})
+    assert response.status_code == 200
+
+    async def expire_receipt() -> None:
+        connection = await asyncpg.connect(os.environ["TEST_DATABASE_URL"])
+        try:
+            scope = str(response.json()["id"])
+            expires_at = await connection.fetchval(
+                "SELECT expires_at FROM backend_internal.mutation_receipts "
+                "WHERE scope = $1 AND key = $2",
+                scope,
+                key,
+            )
+            assert timedelta(days=6) < expires_at - datetime.now(UTC) <= timedelta(days=7)
+            await connection.execute(
+                "UPDATE backend_internal.mutation_receipts SET expires_at = now() - interval '1s' "
+                "WHERE scope = $1 AND key = $2",
+                scope,
+                key,
+            )
+            assert await purge_expired_receipts(connection, 1000) >= 1
+            assert not await connection.fetchval(
+                "SELECT 1 FROM backend_internal.mutation_receipts WHERE scope = $1 AND key = $2",
+                scope,
+                key,
+            )
+        finally:
+            await connection.close()
+
+    asyncio.run(expire_receipt())
+    changed = oauth_client.patch(path, headers=headers, json={"display_name": "New name"})
+    assert changed.status_code == 200
+    assert changed.json()["display_name"] == "New name"
 
 
 @pytest.mark.parametrize("freezes", [0, 1])
@@ -242,10 +399,12 @@ def test_login_returns_same_profile_and_consent_is_idempotent(oauth_client: Test
     assert len(profile.json()["friend_code"]) == 13
     assert "leaf_sprout_hat" in profile.json()["mascot"]["unlocked_accessory_codes"]
 
+    profile_key = {**headers, "Idempotency-Key": str(uuid7())}
+    profile_changes = {"daily_step_goal": 9000, "avatar_url": None}
     settings = oauth_client.patch(
         "/api/v1/users/me",
-        headers={**headers, "Idempotency-Key": str(uuid7())},
-        json={"daily_step_goal": 9000, "avatar_url": None},
+        headers=profile_key,
+        json=profile_changes,
     )
     assert settings.status_code == 200, settings.text
     assert settings.json()["daily_step_goal"] == 9000
@@ -270,6 +429,11 @@ def test_login_returns_same_profile_and_consent_is_idempotent(oauth_client: Test
     repeat = oauth_client.post("/api/v1/users/me/consents", headers=mutation, json=payload)
     assert result.status_code == 201
     assert repeat.json() == result.json()
+    profile_replay = oauth_client.patch(
+        "/api/v1/users/me", headers=profile_key, json=profile_changes
+    )
+    assert profile_replay.status_code == 403
+    assert profile_replay.json()["error_code"] == "FZ152_CONSENT_REVOKED"
     history = oauth_client.get("/api/v1/users/me/consents", headers=headers)
     assert history.json()["is_152fz_consent_active"] is False
     assert len(history.json()["entries"]) == 2
@@ -1017,6 +1181,25 @@ def test_google_lab_requires_phone_and_account_erasure_deletes_session(
     assert updated.status_code == 200
     assert updated.json()["display_name"] == "Changed after phone"
     _fund_shop_user(session["user"]["id"], 100)
+    revoked = oauth_client.post(
+        "/api/v1/users/me/consents",
+        headers={**headers, "Idempotency-Key": str(uuid7())},
+        json={
+            "policy_version": "1.0.0-2026",
+            "action": "revoked",
+            "consent_scope": {
+                "personal_data_152fz": False,
+                "health_steps_sensor": False,
+                "background_geolocation": False,
+            },
+        },
+    )
+    assert revoked.status_code == 201
+    phone_replay = oauth_client.post(
+        "/api/v1/auth/google-phone", headers=headers, json={"formal_phone_e164": "+79990000000"}
+    )
+    assert phone_replay.status_code == 403
+    assert phone_replay.json()["error_code"] == "FZ152_CONSENT_REVOKED"
     bad_delete = oauth_client.request(
         "DELETE",
         "/api/v1/users/me",
@@ -1110,6 +1293,10 @@ def test_friendship_and_nudge_with_push_registration(oauth_client: TestClient) -
         headers={**alice, "Idempotency-Key": str(uuid7())},
     )
     assert removed.status_code == 204
+    replay = oauth_client.post("/api/v1/friends/requests", headers=request_headers, json=request)
+    assert replay.status_code == 201
+    assert replay.json() == sent.json()
+    assert oauth_client.get("/api/v1/friends", headers=bob).json()["incoming_requests"] == []
 
 
 def test_recycling_point_report_updates_trust_and_rewards_once(oauth_client: TestClient) -> None:

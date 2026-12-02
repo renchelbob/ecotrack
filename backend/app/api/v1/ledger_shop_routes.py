@@ -60,7 +60,7 @@ async def orders(
     "/shop/orders",
     operation_id="createShopOrder",
     status_code=201,
-    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 409, 422)},
+    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 404, 409, 422)},
 )
 async def create_order(
     body: CreateShopOrderRequest, key: MutationKey, principal: AuthUser, connection: Db

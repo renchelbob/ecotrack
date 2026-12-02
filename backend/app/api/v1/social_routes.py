@@ -60,6 +60,9 @@ async def equip(
         ),
         model=UserProfileResponse,
         user_id=principal.user_id,
+        authorize_replay=lambda: social_service.lock_active_account(
+            connection, principal.user_id, session_id=principal.session_id
+        ),
     )
 
 

@@ -18,7 +18,9 @@ from app.main import app
 pytestmark = pytest.mark.skipif("TEST_DATABASE_URL" not in os.environ, reason="requires PostGIS")
 BACKEND = Path(__file__).resolve().parents[2]
 CONTRACT = BACKEND.parent / "contracts" / "schema.sql"
-HEAD = "0004_backend_state"
+HEAD = "0005_mutation_receipt_retention"
+BACKEND_STATE = "0004_backend_state"
+PRE_BACKEND_STATE = "0003_backfill_forest_progress"
 
 
 @pytest.mark.parametrize("setup", ["empty", "legacy12", "legacy13", "drift", "seed_drift"])
@@ -37,13 +39,12 @@ async def test_initial_upgrade_and_restart(setup: str, monkeypatch: pytest.Monke
             await admin.close()
 
 
-async def _upgrade(env: dict[str, str]) -> tuple[int, str]:
+async def _alembic(env: dict[str, str], *command: str) -> tuple[int, str]:
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
         "alembic",
-        "upgrade",
-        "head",
+        *command,
         cwd=BACKEND,
         env=env,
         stdout=asyncio.subprocess.PIPE,
@@ -65,6 +66,7 @@ async def _exercise_upgrade(setup: str, dsn: str, monkeypatch: pytest.MonkeyPatc
         if setup != "empty":
             ddl = CONTRACT.read_text(encoding="utf-8")
             if setup == "legacy12":
+                ddl = ddl.partition("CREATE SCHEMA IF NOT EXISTS backend_internal;")[0] + "COMMIT;"
                 ddl = ddl.replace("friend_code VARCHAR(13)", "friend_code VARCHAR(12)")
             await connection.execute(ddl)
             # The old 12-character column could not store any valid code.
@@ -94,7 +96,7 @@ async def _exercise_upgrade(setup: str, dsn: str, monkeypatch: pytest.MonkeyPatc
             )
 
         env = dict(os.environ, DATABASE_URL=dsn)
-        status, output = await _upgrade(env)
+        status, output = await _alembic(env, "upgrade", "head")
         await _assert_no_reference_schema(connection)
         failures = {
             "drift": "Legacy EcoTrack schema differs",
@@ -112,10 +114,11 @@ async def _exercise_upgrade(setup: str, dsn: str, monkeypatch: pytest.MonkeyPatc
             return
         assert status == 0, output
         assert await connection.fetchval("SELECT version_num FROM alembic_version") == HEAD
-        status, output = await _upgrade(env)
+        status, output = await _alembic(env, "upgrade", "head")
         assert status == 0, output
         await _assert_no_reference_schema(connection)
         assert await connection.fetchval("SELECT version_num FROM alembic_version") == HEAD
+        await _exercise_backend_state_round_trip(connection, env)
         assert (
             await connection.fetchval(
                 "SELECT character_maximum_length FROM information_schema.columns "
@@ -147,8 +150,37 @@ async def _exercise_upgrade(setup: str, dsn: str, monkeypatch: pytest.MonkeyPatc
     finally:
         await connection.close()
     monkeypatch.setenv("DATABASE_URL", dsn)
+    monkeypatch.setenv("JWT_SECRET_KEY", uuid4().hex)
+    monkeypatch.setenv("FZ152_DELETION_HMAC_SECRET", uuid4().hex)
     with TestClient(app) as client:
         assert client.get("/readyz").status_code == 200
+
+
+async def _exercise_backend_state_round_trip(
+    connection: asyncpg.Connection, env: dict[str, str]
+) -> None:
+    status, output = await _alembic(env, "downgrade", PRE_BACKEND_STATE)
+    assert status == 0, output
+    assert await connection.fetchval("SELECT to_regnamespace('backend_internal')") is None
+    assert await connection.fetchval("SELECT version_num FROM alembic_version") == PRE_BACKEND_STATE
+    status, output = await _alembic(env, "upgrade", BACKEND_STATE)
+    assert status == 0, output
+    assert await connection.fetchval("SELECT version_num FROM alembic_version") == BACKEND_STATE
+    assert (
+        await connection.fetchval("SELECT backend_internal.current_timezone_offset($1)", uuid4())
+        == 180
+    )
+    await connection.execute("""
+        INSERT INTO backend_internal.mutation_receipts
+            (scope, key, operation, payload_hash, response)
+        VALUES ('test', gen_random_uuid(), 'legacy', ''::bytea, ''::bytea)
+    """)
+    status, output = await _alembic(env, "upgrade", "head")
+    assert status == 0, output
+    assert await connection.fetchval("SELECT version_num FROM alembic_version") == HEAD
+    assert await connection.fetchval(
+        "SELECT expires_at > now() FROM backend_internal.mutation_receipts WHERE scope = 'test'"
+    )
 
 
 async def _assert_no_reference_schema(connection: asyncpg.Connection) -> None:
@@ -174,7 +206,9 @@ async def test_snapshot_before_erasure_does_not_resurrect_account(tmp_path: Path
         await admin.execute(f"CREATE DATABASE {source_name} TEMPLATE template0")
         await admin.execute(f"CREATE DATABASE {restored_name} TEMPLATE template0")
         source_dsn = make_url(dsn).set(database=source_name).render_as_string(hide_password=False)
-        status, output = await _upgrade(dict(os.environ, DATABASE_URL=source_dsn))
+        status, output = await _alembic(
+            dict(os.environ, DATABASE_URL=source_dsn), "upgrade", "head"
+        )
         assert status == 0, output
 
         source = await asyncpg.connect(source_dsn)

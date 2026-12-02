@@ -23,6 +23,9 @@ def upgrade() -> None:
     if not begin or not statements.endswith("\nCOMMIT;"):
         raise RuntimeError("Expected initial schema to be wrapped in BEGIN/COMMIT")
     ddl = before + "\n" + statements.removesuffix("\nCOMMIT;")
+    # Revision 0004 owns backend_internal. The public-schema comparison below
+    # must also avoid internal DDL that explicitly references public tables.
+    ddl = ddl.partition("\nCREATE SCHEMA IF NOT EXISTS backend_internal;")[0]
 
     adapter = op.get_bind().connection.dbapi_connection
     if not isinstance(adapter, AdaptedConnection):

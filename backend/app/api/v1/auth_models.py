@@ -1,14 +1,24 @@
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    StrictBool,
+    field_validator,
+    model_validator,
+)
+from pydantic.json_schema import SkipJsonSchema
 
 from app.domain.vehicle_emissions import FuelType
 
 OAuthProviderType = Literal["yandex", "vk", "google"]
 ConsentActionType = Literal["granted", "updated", "revoked"]
 MascotMoodState = Literal["sleepy", "neutral", "happy", "thriving", "squinting"]
+VKCallbackValue = Annotated[str, Field(min_length=1, max_length=256)]
 
 
 class ContractModel(BaseModel):
@@ -29,6 +39,15 @@ class OAuthExchangeRequest(ContractModel):
     device_fingerprint: str = Field(min_length=8, max_length=128, repr=False)
     policy_version: str = Field(min_length=1, max_length=32)
     consent_scope: ConsentScopeObject
+    device_id: VKCallbackValue | SkipJsonSchema[None] = Field(default=None, repr=False)
+    state: VKCallbackValue | SkipJsonSchema[None] = Field(default=None, repr=False)
+
+    @field_validator("device_id", "state")
+    @classmethod
+    def validate_vk_fields(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("Must be a string when supplied")
+        return value
 
 
 class TokenRefreshRequest(ContractModel):
@@ -129,13 +148,22 @@ class AuthSessionResponse(ContractModel):
 
 class UpdateUserProfileRequest(ContractModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=80)
-    avatar_url: str | None = None
+    avatar_url: str | None = Field(default=None, max_length=2048)
     daily_step_goal: int | None = Field(default=None, ge=1000, le=50000, strict=True)
     daily_co2_goal_grams: int | None = Field(default=None, ge=100, le=20000, strict=True)
     stride_length_cm: int | None = Field(default=None, ge=40, le=120, strict=True)
     gps_interval_seconds: int | None = Field(default=None, ge=5, le=300, strict=True)
     is_gps_tracking_enabled: StrictBool | None = None
     is_stats_visible_to_friends: StrictBool | None = None
+
+    @field_validator("avatar_url")
+    @classmethod
+    def validate_avatar_url(cls, value: str | None) -> str | None:
+        if value is not None and (
+            not value.startswith("https://") or HttpUrl(value).scheme != "https"
+        ):
+            raise ValueError("Avatar URL must use https://")
+        return value
 
     @model_validator(mode="after")
     def validate_patch(self) -> UpdateUserProfileRequest:

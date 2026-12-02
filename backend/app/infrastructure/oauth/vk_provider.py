@@ -1,3 +1,5 @@
+from typing import cast
+
 import httpx
 from pydantic import BaseModel, Field, ValidationError
 
@@ -25,11 +27,17 @@ class VKUserInfo(BaseModel):
     user: VKUser
 
 
-def _check_response(response: httpx.Response) -> None:
+def _check_response(response: httpx.Response) -> dict[str, object]:
     if response.status_code >= 500 or response.status_code == 429:
         raise CatalogException("OAUTH_PROVIDER_UNAVAILABLE")
-    if not response.is_success or "error" in response.json():
+    if not response.is_success:
         raise CatalogException("OAUTH_CODE_EXCHANGE_FAILED")
+    payload: object = response.json()
+    if not isinstance(payload, dict):
+        raise CatalogException("OAUTH_PROVIDER_UNAVAILABLE")
+    if "error" in payload:
+        raise CatalogException("OAUTH_CODE_EXCHANGE_FAILED")
+    return cast(dict[str, object], payload)
 
 
 async def exchange_vk_code(
@@ -44,18 +52,17 @@ async def exchange_vk_code(
         async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
             response = await client.post(
                 f"{VK_ID_URL}/auth",
-                params={
+                data={
                     "grant_type": "authorization_code",
                     "client_id": client_id,
                     "redirect_uri": settings.vk_oauth_redirect_uri,
                     "code_verifier": verifier,
                     "device_id": device_id,
                     "state": state,
+                    "code": authorization_code,
                 },
-                data={"code": authorization_code},
             )
-            _check_response(response)
-            token = VKToken.model_validate_json(response.content)
+            token = VKToken.model_validate(_check_response(response))
             if token.state != state:
                 raise CatalogException("OAUTH_PKCE_VERIFICATION_FAILED")
             response = await client.post(
@@ -63,8 +70,7 @@ async def exchange_vk_code(
                 params={"client_id": client_id},
                 data={"access_token": token.access_token},
             )
-            _check_response(response)
-            profile = VKUserInfo.model_validate_json(response.content).user
+            profile = VKUserInfo.model_validate(_check_response(response)).user
     except (httpx.RequestError, ValidationError, ValueError) as exc:
         raise CatalogException("OAUTH_PROVIDER_UNAVAILABLE") from exc
 

@@ -7,9 +7,9 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.execute("CREATE SCHEMA backend_internal")
+    op.execute("CREATE SCHEMA IF NOT EXISTS backend_internal")
     op.execute("""
-        CREATE TABLE backend_internal.mutation_receipts (
+        CREATE TABLE IF NOT EXISTS backend_internal.mutation_receipts (
             scope text NOT NULL,
             key uuid NOT NULL,
             operation text NOT NULL,
@@ -20,13 +20,17 @@ def upgrade() -> None:
             PRIMARY KEY (scope, key)
         )
     """)
-    op.execute("CREATE INDEX ON backend_internal.mutation_receipts (user_id)")
     op.execute("""
-        CREATE INDEX ON backend_internal.mutation_receipts (expires_at)
+        CREATE INDEX IF NOT EXISTS idx_backend_internal_mutation_receipts_user_id
+            ON backend_internal.mutation_receipts (user_id)
+    """)
+    op.execute("""
+        CREATE INDEX IF NOT EXISTS idx_backend_internal_mutation_receipts_expires_at
+            ON backend_internal.mutation_receipts (expires_at)
             WHERE expires_at IS NOT NULL
     """)
     op.execute("""
-        CREATE TABLE backend_internal.order_balances (
+        CREATE TABLE IF NOT EXISTS backend_internal.order_balances (
             order_id uuid PRIMARY KEY REFERENCES public.shop_orders(id) ON DELETE CASCADE,
             remaining_balance integer NOT NULL CHECK (remaining_balance >= 0)
         )
@@ -40,9 +44,10 @@ def upgrade() -> None:
             ) AS balance
             FROM public.point_ledger
         ) l JOIN public.shop_orders o ON o.ledger_entry_id = l.id
+        ON CONFLICT (order_id) DO NOTHING
     """)
     op.execute("""
-        CREATE TABLE backend_internal.step_sync_days (
+        CREATE TABLE IF NOT EXISTS backend_internal.step_sync_days (
             summary_id uuid PRIMARY KEY
                 REFERENCES public.daily_step_summaries(id) ON DELETE CASCADE
         )
@@ -55,9 +60,10 @@ def upgrade() -> None:
                SELECT 1 FROM public.gps_daily_tracks t
                WHERE t.daily_summary_id = daily_step_summaries.id
            ))
+        ON CONFLICT (summary_id) DO NOTHING
     """)
     op.execute("""
-        CREATE FUNCTION backend_internal.current_timezone_offset(account_id uuid)
+        CREATE OR REPLACE FUNCTION backend_internal.current_timezone_offset(account_id uuid)
         RETURNS integer LANGUAGE sql STABLE AS $$
             SELECT COALESCE((
                 SELECT d.timezone_offset_minutes FROM public.daily_step_summaries d
@@ -68,7 +74,7 @@ def upgrade() -> None:
         $$
     """)
     op.execute("""
-        CREATE TABLE backend_internal.streak_days (
+        CREATE TABLE IF NOT EXISTS backend_internal.streak_days (
             user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
             activity_date date NOT NULL,
             prior_date date,

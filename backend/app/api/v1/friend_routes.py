@@ -16,6 +16,7 @@ from app.api.v1.friend_models import (
     WakeupNudgeResponse,
 )
 from app.application import friends_service
+from app.application.social_service import lock_active_account
 from app.infrastructure.db.idempotency import replay_mutation
 from app.infrastructure.push.base import PushNotificationProvider
 from app.infrastructure.push.fcm_provider import FcmPushProvider
@@ -90,6 +91,9 @@ async def reply(
         ),
         model=FriendshipRecord,
         user_id=principal.user_id,
+        authorize_replay=lambda: lock_active_account(
+            connection, principal.user_id, session_id=principal.session_id
+        ),
     )
 
 
@@ -113,6 +117,9 @@ async def remove(
         ),
         model=None,
         user_id=principal.user_id,
+        authorize_replay=lambda: lock_active_account(
+            connection, principal.user_id, session_id=principal.session_id
+        ),
     )
     return Response(status_code=204)
 
