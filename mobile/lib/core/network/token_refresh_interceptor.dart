@@ -11,9 +11,11 @@ final class TokenRefreshInterceptor({
   static const String _retriedFlag = '_retriedAfterRefresh';
   static const String _refreshPath = '/api/v1/auth/refresh';
   static const String _exchangePath = '/api/v1/auth/oauth/exchange';
-  static const Set<String> _nonLogoutGateCodes = <String>{
-    'GOOGLE_FORMAL_PHONE_REQUIRED',
-    'FZ152_CONSENT_REVOKED_OR_MISSING',
+  static const Set<String> _confirmedRefreshRejectCodes = <String>{
+    'REFRESH_TOKEN_EXPIRED_OR_REVOKED',
+    'DEVICE_FINGERPRINT_MISMATCH',
+    'AUTH_TOKEN_INVALID',
+    'AUTH_TOKEN_MISSING',
   };
 
   @override
@@ -72,7 +74,19 @@ final class TokenRefreshInterceptor({
       );
       final tokens = _parseSessionTokens(refreshResponse.data);
       if (tokens == null) {
-        handler.next(await _forceLogoutAndTag(err));
+        handler.next(
+          DioException(
+            requestOptions: err.requestOptions,
+            type: .badResponse,
+            response: Response<Object?>(
+              requestOptions: refreshResponse.requestOptions,
+              statusCode: 503,
+              data: const <String, Object?>{
+                'error_code': 'DATABASE_UNAVAILABLE',
+              },
+            ),
+          ),
+        );
         return;
       }
 
@@ -148,12 +162,12 @@ final class TokenRefreshInterceptor({
   }
 
   static bool _isConfirmedAuthRejection(DioException refreshErr) {
-    final status = refreshErr.response?.statusCode;
-    if (status != 401 && status != 403) {
+    if (refreshErr.response?.statusCode != 401) {
       return false;
     }
     final errorCode = _extractErrorCode(refreshErr.response?.data);
-    return errorCode == null || !_nonLogoutGateCodes.contains(errorCode);
+    return errorCode != null &&
+        _confirmedRefreshRejectCodes.contains(errorCode);
   }
 
   static String? _extractErrorCode(Object? data) {

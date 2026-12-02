@@ -91,15 +91,37 @@ void main() {
       allocDistM,
     ) {
       final stepDistM = Co2Math.computeStepDistanceM(steps, strideCm);
+      final clampedAllocDistM = math.min(allocDistM, stepDistM);
       final unallocatedDistM = math.max(0.0, stepDistM - allocDistM);
-      final allocCo2 = Co2Math.computeSegmentCo2Grams(allocDistM, 0.19200);
+      final allocCo2 = Co2Math.computeSegmentCo2Grams(
+        clampedAllocDistM,
+        0.19200,
+      );
       final autoCo2 = Co2Math.computeAutoDefaultCo2Grams(unallocatedDistM);
       final totalCo2 = allocCo2 + autoCo2;
+      final expectedAllocCo2 = Co2Math.computeSegmentCo2Grams(
+        clampedAllocDistM,
+        0.19200,
+      );
 
       expect(unallocatedDistM, greaterThanOrEqualTo(0.0));
+      expect(
+        unallocatedDistM + math.min(allocDistM, stepDistM),
+        closeTo(stepDistM, 0.05),
+      );
+      if (allocDistM >= stepDistM) {
+        expect(unallocatedDistM, equals(0.0));
+        expect(autoCo2, equals(0));
+      }
       expect(allocCo2, greaterThanOrEqualTo(0));
       expect(autoCo2, greaterThanOrEqualTo(0));
-      expect(totalCo2, equals(allocCo2 + autoCo2));
+      expect(
+        totalCo2,
+        equals(
+          expectedAllocCo2 +
+              Co2Math.computeAutoDefaultCo2Grams(unallocatedDistM),
+        ),
+      );
     });
 
     Glados2(any.intInRange(0, 500000), any.intInRange(0, 500000)).test(

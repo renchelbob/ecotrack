@@ -84,7 +84,31 @@ final class FriendsSqliteDao(
         (friend: friend, direction: 'outgoing'),
     ];
     await _db.database.transaction((txn) async {
-      await txn.delete('cached_friends_leaderboard');
+      final profileRows = await txn.query(
+        'local_user_profile',
+        columns: const ['user_id'],
+        limit: 1,
+      );
+      final myUserId = profileRows.isNotEmpty
+          ? profileRows.first['user_id'] as String?
+          : null;
+      if (myUserId != null && myUserId.isNotEmpty) {
+        await txn.delete(
+          'cached_friends_leaderboard',
+          where:
+              'friend_user_id != ? AND '
+              '(last_nudge_date IS NULL OR '
+              'last_nudge_date NOT LIKE \'%"direction":"self"%\')',
+          whereArgs: [myUserId],
+        );
+      } else {
+        await txn.delete(
+          'cached_friends_leaderboard',
+          where:
+              'last_nudge_date IS NULL OR '
+              'last_nudge_date NOT LIKE \'%"direction":"self"%\'',
+        );
+      }
       for (final entry in entries) {
         final friend = entry.friend;
         final metaPayload = _encodeMeta(

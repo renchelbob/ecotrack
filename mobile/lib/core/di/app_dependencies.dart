@@ -134,6 +134,11 @@ final class const AppDependencies({
       stepBridge: stepBridge,
       pushProvider: pushProvider,
     );
+    gpsService.onNotificationStopped = () async {
+      await profileRepo.updateProfile(
+        const UpdateUserProfileRequest(isGpsTrackingEnabled: false),
+      );
+    };
     final friendsRepo = FriendsRepositoryImpl(dioClient, db, outbox);
     final authRepo = AuthRepositoryImpl(
       dioClient,

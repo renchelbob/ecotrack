@@ -593,7 +593,8 @@ final class OutboxDispatcher({
       if (item.activityDate != activityDate) {
         continue;
       }
-      if (item.operationType == 'delete_segment_allocation') {
+      if (item.status == statusInFlight ||
+          item.operationType == 'delete_segment_allocation') {
         return null;
       }
       if (item.operationType == operationType && item.status == statusPending) {
@@ -751,7 +752,9 @@ final class OutboxDispatcher({
         }
       }
       if (_allocationBarrierOps.contains(other.operationType) &&
-          other.status == statusInFlight) {
+          (other.status == statusInFlight ||
+              (other.status == statusPending &&
+                  (other.outboxId ?? 0) < (item.outboxId ?? 0)))) {
         return (blocked: true, failedCode: null);
       }
     }
@@ -908,11 +911,11 @@ final class OutboxDispatcher({
         if (updated != 1) {
           return;
         }
+        _isPausedForGate = true;
         if (error.clientAction == ClientErrorAction.forceLogout) {
           stopWorker();
           onForceLogout?.call();
         } else {
-          _isPausedForGate = true;
           onGateError?.call(error);
         }
       case OutboxSendPermanentFailure(:final error):

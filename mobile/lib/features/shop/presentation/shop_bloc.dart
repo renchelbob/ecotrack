@@ -154,6 +154,26 @@ final class ShopBloc(
         final prevCart = state is ShopLoaded
             ? (state as ShopLoaded).cart
             : const <CartLine>[];
+        final itemsById = <String, ShopCatalogItem>{
+          for (final item in value.items) item.id: item,
+        };
+        final reconciledCart = <CartLine>[];
+        for (final line in prevCart) {
+          final freshItem = itemsById[line.item.id];
+          if (freshItem == null) {
+            continue;
+          }
+          final maxAllowed = _maxAvailableForItem(freshItem);
+          if (maxAllowed <= 0) {
+            continue;
+          }
+          reconciledCart.add(
+            CartLine(
+              item: freshItem,
+              quantity: line.quantity.clamp(1, maxAllowed),
+            ),
+          );
+        }
         final balance =
             profileRes.valueOrNull?.pointsBalance ??
             ledgerRes.valueOrNull?.pointsBalance ??
@@ -163,7 +183,7 @@ final class ShopBloc(
             catalog: value,
             orders: ordersRes.valueOrNull?.orders ?? const [],
             ledger: ledgerRes.valueOrNull,
-            cart: prevCart,
+            cart: reconciledCart,
             pointsBalance: balance,
             bannerError: ordersRes.errorOrNull,
           ),
@@ -215,20 +235,27 @@ final class ShopBloc(
       final existingIdx = updatedCart.indexWhere(
         (l) => l.item.id == event.item.id,
       );
+      var reachedCap = false;
       if (existingIdx >= 0) {
         final currentLine = updatedCart[existingIdx];
         final nextQty = (currentLine.quantity + 1).clamp(1, maxAllowed);
-        updatedCart[existingIdx] = CartLine(
-          item: currentLine.item,
-          quantity: nextQty,
-        );
+        if (nextQty == currentLine.quantity) {
+          reachedCap = true;
+        } else {
+          updatedCart[existingIdx] = CartLine(
+            item: currentLine.item,
+            quantity: nextQty,
+          );
+        }
       } else {
         updatedCart.add(CartLine(item: event.item, quantity: 1));
       }
       emit(
         loaded.copyWith(
           cart: updatedCart,
-          feedbackMessage: '«${event.item.title}» добавлен в корзину',
+          feedbackMessage: reachedCap
+              ? 'Достигнут лимит для «${event.item.title}» ($maxAllowed шт.)'
+              : '«${event.item.title}» добавлен в корзину',
         ),
       );
     }

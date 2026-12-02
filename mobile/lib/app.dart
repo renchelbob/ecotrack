@@ -269,11 +269,14 @@ final class _EcoTrackAppState()
 
   Future<void> _onSessionCleared(AppDependencies deps) async {
     await deps.stepSensorBridge.stopLivePedometer();
-    deps.outboxDispatcher.stopWorker();
     await deps.gpsForegroundService.stopTracking(
       flushPending: false,
       syncStepsOnStop: false,
     );
+    await deps.outboxDispatcher.pauseAndDrain();
+    deps.outboxDispatcher.pauseForGate();
+    deps.stepSensorBridge.resetSessionState();
+    await deps.gpsForegroundService.resetSessionState();
   }
 
   @override

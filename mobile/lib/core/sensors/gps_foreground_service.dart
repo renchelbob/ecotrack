@@ -6,11 +6,13 @@ import 'package:ecotrack_mobile/core/database/outbox_dispatcher.dart';
 import 'package:ecotrack_mobile/core/database/sqlite_database.dart';
 import 'package:ecotrack_mobile/core/sensors/step_sensor_bridge.dart';
 import 'package:ecotrack_mobile/core/utils/co2_math.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 
 final class _EcoTrackGpsTaskHandler() extends TaskHandler {
@@ -48,11 +50,15 @@ final class GpsForegroundService({
 
   static const String stopGpsActionId = 'stop_gps';
   static const String heartbeatActionId = 'gps_heartbeat';
+  static const String _seededOffsetsPrefsKey =
+      'ecotrack_gps_seeded_boot_offsets_v1';
   static const int _batchSizeThreshold = 20;
   static const int _batchMaxAgeMs = 180000;
   static const int _maxBatchPoints = 500;
   static const int _staleFixToleranceMs = 2000;
   static const Distance _geoDistance = Distance(roundResult: false);
+
+  Future<void> Function()? onNotificationStopped;
 
   final StreamController<({double lat, double lon, double accuracy})>
   _positionController =
@@ -70,6 +76,7 @@ final class GpsForegroundService({
   bool _foregroundInitialized = false;
   bool _taskCallbackRegistered = false;
   bool _hasLifecycleObserver = false;
+  bool _seededOffsetsLoaded = false;
   bool _disposed = false;
   int _lastBatchFlushMs = 0;
 
@@ -146,6 +153,7 @@ final class GpsForegroundService({
       );
     }
     _emitTrackingState(false);
+    await onNotificationStopped?.call();
   }
 
   void _registerTaskCallback() {
@@ -273,6 +281,28 @@ final class GpsForegroundService({
       return;
     }
 
+    var steps = stepBridge?.latestLiveSteps ?? 0;
+    var co2 = 0;
+    if (_database.isInitialized) {
+      final todayIso = _formatLocalDate(DateTime.now());
+      final summaryRows = await _database.database.query(
+        'local_daily_step_summaries',
+        columns: const ['validated_steps', 'total_co2_saved_grams'],
+        where: 'activity_date = ?',
+        whereArgs: [todayIso],
+        limit: 1,
+      );
+      if (summaryRows.isNotEmpty) {
+        steps =
+            (summaryRows.first['validated_steps'] as num?)?.toInt() ?? steps;
+        co2 =
+            (summaryRows.first['total_co2_saved_grams'] as num?)?.toInt() ?? 0;
+      }
+    }
+    if (_disposed) {
+      return;
+    }
+
     _ensureForegroundTaskInitialized();
     _registerTaskCallback();
     _registerLifecycleObserver();
@@ -281,7 +311,7 @@ final class GpsForegroundService({
     unawaited(stepBridge?.readPersistedBootCounter());
 
     const title = 'EcoTrack записывает пеший маршрут';
-    final text = 'Интервал GPS: $intervalSeconds сек · Идёт запись';
+    final text = 'Шагов сегодня: $steps · Экономия: $co2 г CO₂';
     const buttons = <NotificationButton>[
       NotificationButton(id: stopGpsActionId, text: 'Остановить GPS'),
     ];
@@ -361,6 +391,7 @@ final class GpsForegroundService({
     if (!_database.isInitialized) {
       return;
     }
+    await _ensureSeededBootOffsetsLoaded();
 
     final rawRecordedAtMs = pos.timestamp.millisecondsSinceEpoch;
     final activityDate = _formatLocalDate(pos.timestamp);
@@ -369,6 +400,7 @@ final class GpsForegroundService({
       liveBootSteps = await stepBridge?.readPersistedBootCounter();
     }
 
+    var shouldPersistOffsets = false;
     final inserted = await _database.database.transaction((txn) async {
       final highWaterMs = await _resolveHighWaterMs(txn, activityDate);
       if (highWaterMs > 0 &&
@@ -390,7 +422,9 @@ final class GpsForegroundService({
       final int cumulativeSteps;
       if (liveBootSteps != null) {
         final safeBoot = math.max(0, liveBootSteps);
-        await _backfillUnseededStepsTxn(txn, activityDate, safeBoot);
+        if (await _backfillUnseededStepsTxn(txn, activityDate, safeBoot)) {
+          shouldPersistOffsets = true;
+        }
         final offset = _seededBootOffsetByDate[activityDate] ?? 0;
         cumulativeSteps = math.max(0, safeBoot - offset);
       } else if (prevRows.isNotEmpty) {
@@ -475,6 +509,9 @@ final class GpsForegroundService({
       return true;
     });
 
+    if (shouldPersistOffsets) {
+      await _persistSeededBootOffsets();
+    }
     if (inserted) {
       await _maybeFlushPendingPoints(activityDate);
     }
@@ -497,14 +534,14 @@ final class GpsForegroundService({
     return dbMax;
   }
 
-  Future<void> _backfillUnseededStepsTxn(
+  Future<bool> _backfillUnseededStepsTxn(
     Transaction txn,
     String activityDate,
     int liveBootSteps,
   ) async {
     final unseeded = _unseededSeqNosByDate[activityDate];
     if (unseeded == null || unseeded.isEmpty) {
-      return;
+      return false;
     }
 
     final pointInfo = await _inspectUnseededPointsTxn(
@@ -518,8 +555,11 @@ final class GpsForegroundService({
       unseeded,
     );
 
-    if (pointInfo.hasNonPending || outboxInfo.hasInFlight) {
-      _seededBootOffsetByDate.putIfAbsent(activityDate, () => liveBootSteps);
+    var insertedOffset = false;
+    if ((pointInfo.hasNonPending || outboxInfo.hasInFlight) &&
+        !_seededBootOffsetByDate.containsKey(activityDate)) {
+      _seededBootOffsetByDate[activityDate] = liveBootSteps;
+      insertedOffset = true;
     }
     final offset = _seededBootOffsetByDate[activityDate] ?? 0;
     final effectiveSeededSteps = math.max(0, liveBootSteps - offset);
@@ -559,6 +599,68 @@ final class GpsForegroundService({
           ],
         );
       }
+    }
+    return insertedOffset;
+  }
+
+  Future<void> _ensureSeededBootOffsetsLoaded() async {
+    if (_seededOffsetsLoaded) {
+      return;
+    }
+    _seededOffsetsLoaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_seededOffsetsPrefsKey);
+      if (raw == null || raw.isEmpty) {
+        return;
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<Object?, Object?>) {
+        for (final entry in decoded.entries) {
+          if (entry.key case final String date) {
+            final offset = (entry.value as num?)?.toInt();
+            if (offset != null && offset >= 0) {
+              _seededBootOffsetByDate.putIfAbsent(date, () => offset);
+            }
+          }
+        }
+      }
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
+    } on FormatException {
+      return;
+    }
+  }
+
+  Future<void> _persistSeededBootOffsets() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _seededOffsetsPrefsKey,
+        jsonEncode(_seededBootOffsetByDate),
+      );
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
+    }
+  }
+
+  Future<void> resetSessionState() async {
+    _maxRecordedAtMsByDate.clear();
+    _unseededSeqNosByDate.clear();
+    _seededBootOffsetByDate.clear();
+    _lastBatchFlushMs = 0;
+    _seededOffsetsLoaded = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_seededOffsetsPrefsKey);
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
     }
   }
 
@@ -923,6 +1025,14 @@ final class GpsForegroundService({
       <= 15 => (10, LocationAccuracy.high),
       _ => (20, LocationAccuracy.medium),
     };
+    if (defaultTargetPlatform == .iOS || defaultTargetPlatform == .macOS) {
+      return AppleSettings(
+        accuracy: accuracy,
+        distanceFilter: distanceFilter,
+        activityType: .fitness,
+        showBackgroundLocationIndicator: true,
+      );
+    }
     return AndroidSettings(
       accuracy: accuracy,
       distanceFilter: distanceFilter,

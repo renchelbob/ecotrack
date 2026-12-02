@@ -206,6 +206,20 @@ final class StepSensorBridge({
     _pedometerSub = null;
   }
 
+  void resetSessionState() {
+    _lastAutoQueuedSteps = 0;
+    _latestLiveSteps = 0;
+    _lastYesterdaySyncLocalDate = null;
+    _previousBootCounter = null;
+    _latestCumulativeSteps = 0;
+    _hasBootReading = false;
+    _bootCounterLoaded = false;
+    _bootCounterLoadFuture = null;
+    if (!_liveStepsController.isClosed) {
+      _liveStepsController.add(0);
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && !_disposed && _isListening) {
@@ -703,9 +717,7 @@ final class StepSensorBridge({
     if (savedRow == null) {
       return false;
     }
-    final prevMs =
-        (savedRow['last_sensor_read_at_ms'] as num?)?.toInt() ??
-        (savedRow['last_synced_at_ms'] as num?)?.toInt();
+    final prevMs = (savedRow['last_synced_at_ms'] as num?)?.toInt();
     if (prevMs == null) {
       return false;
     }

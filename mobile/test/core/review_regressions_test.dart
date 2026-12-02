@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -6,11 +7,17 @@ import 'package:dio/dio.dart';
 import 'package:ecotrack_mobile/core/database/outbox_dispatcher.dart';
 import 'package:ecotrack_mobile/core/database/sqlite_database.dart';
 import 'package:ecotrack_mobile/core/error/app_error.dart';
+import 'package:ecotrack_mobile/core/error/result.dart';
 import 'package:ecotrack_mobile/core/network/dio_client.dart';
 import 'package:ecotrack_mobile/core/network/token_store.dart';
+import 'package:ecotrack_mobile/core/sensors/gps_foreground_service.dart';
 import 'package:ecotrack_mobile/core/sensors/step_sensor_bridge.dart';
+import 'package:ecotrack_mobile/features/map_activity/domain/map_models.dart';
+import 'package:ecotrack_mobile/features/map_activity/presentation/map_activity_bloc.dart';
 import 'package:ecotrack_mobile/features/profile_social/data/friends_sqlite_dao.dart';
 import 'package:ecotrack_mobile/features/profile_social/domain/profile_models.dart';
+import 'package:ecotrack_mobile/features/shop/domain/shop_models.dart';
+import 'package:ecotrack_mobile/features/shop/presentation/shop_bloc.dart';
 import 'package:ecotrack_mobile/features/stats/data/stats_sqlite_dao.dart';
 import 'package:ecotrack_mobile/features/stats/domain/stats_models.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -41,6 +48,257 @@ ResponseBody _jsonResponseBody(int statusCode, Map<String, Object?> payload) =>
         Headers.contentTypeHeader: <String>[Headers.jsonContentType],
       },
     );
+
+UserProfile _testUserProfile({bool isGpsTrackingEnabled = false}) =>
+    UserProfile(
+      id: 'u-self',
+      displayName: 'Self',
+      friendCode: 'ECO-SELF-9999',
+      requiresFormalPhone: false,
+      pointsBalance: 500,
+      lifetimePointsEarned: 1000,
+      lifetimeCo2SavedGrams: 5000,
+      currentStreakDays: 3,
+      longestStreakDays: 5,
+      streakFreezeCount: 1,
+      isGpsTrackingEnabled: isGpsTrackingEnabled,
+      isStatsVisibleToFriends: true,
+      is152fzConsentActive: true,
+      mascot: MascotVisualState.initial(),
+      createdAt: '2026-11-01T00:00:00Z',
+    );
+
+final class _FakeProfileRepo() implements ProfileRepository {
+  final StreamController<UserProfile> _profileCtrl =
+      StreamController<UserProfile>.broadcast();
+
+  UserProfile profile = _testUserProfile();
+
+  @override
+  Stream<UserProfile> watchUserProfile() => _profileCtrl.stream;
+
+  @override
+  Future<Result<UserProfile, AppError>> getProfile({
+    bool forceRefresh = false,
+  }) async => Ok(profile);
+
+  @override
+  Future<Result<List<TransportPresetItem>, AppError>>
+  listTransportPresets() async => const Ok(<TransportPresetItem>[]);
+
+  @override
+  Future<Result<UserProfile, AppError>> updateProfile(
+    UpdateUserProfileRequest req,
+  ) async => Ok(profile);
+
+  @override
+  Future<Result<UserVehicle, AppError>> getMyVehicle() async =>
+      Err(AppError.fromCode('VEHICLE_NOT_CONFIGURED'));
+
+  @override
+  Future<Result<UserVehicle, AppError>> upsertVehicle(
+    String vehicleName,
+    FuelType fuel,
+    double consumptionPer100km,
+  ) async => Err(AppError.fromCode('VALIDATION_ERROR'));
+
+  @override
+  Future<Result<void, AppError>> deleteVehicle() async => const Ok(null);
+
+  @override
+  Future<Result<BadgesListResponse, AppError>> listBadges() async =>
+      Err(AppError.fromCode('NOT_FOUND'));
+
+  @override
+  Future<Result<MascotInventoryResponse, AppError>>
+  listMascotAccessories() async => Err(AppError.fromCode('NOT_FOUND'));
+
+  @override
+  Future<Result<UserProfile, AppError>> equipMascotAccessory(
+    String? accessoryCode,
+  ) async => Ok(profile);
+
+  @override
+  Future<Result<AccountDeletionReceipt, AppError>> deleteAccount(
+    String reason,
+    String confirmationPhrase,
+  ) async => Err(AppError.fromCode('VALIDATION_ERROR'));
+
+  @override
+  Future<void> cacheProfile(
+    UserProfile profile, {
+    AuthProviderType? authProvider,
+    bool? isForeignLabMode,
+  }) async {
+    return;
+  }
+
+  @override
+  Future<UserProfile?> getCachedProfileSnapshot() async => profile;
+
+  @override
+  Future<void> updateLocalConsentActive({required bool isActive}) async {
+    return;
+  }
+
+  @override
+  Future<void> clearAllLocalUserData() async {
+    return;
+  }
+
+  Future<void> close() => _profileCtrl.close();
+}
+
+final class _FakeMapRepo() implements MapActivityRepository {
+  final StreamController<DailyActivitySummary> _summaryCtrl =
+      StreamController<DailyActivitySummary>.broadcast();
+  final StreamController<bool> _gpsCtrl = StreamController<bool>.broadcast();
+  final StreamController<({double lat, double lon, double accuracy})> _posCtrl =
+      StreamController<({double lat, double lon, double accuracy})>.broadcast();
+
+  Map<String, Result<DailyActivityDetail, AppError>> detailsByDate =
+      <String, Result<DailyActivityDetail, AppError>>{};
+
+  @override
+  Stream<DailyActivitySummary> watchDailySummary(String activityDate) =>
+      _summaryCtrl.stream;
+
+  @override
+  Future<Result<DailyActivitySummary, AppError>> getTodaySummary() async =>
+      Ok(DailyActivitySummary.emptyForDate('2026-11-30'));
+
+  @override
+  Future<Result<DailyActivitySummary, AppError>> syncDailySteps({
+    required String activityDate,
+    required int rawSensorSteps,
+    bool manualRefresh = false,
+  }) async => Ok(DailyActivitySummary.emptyForDate(activityDate));
+
+  @override
+  Future<Result<DailyActivityDetail, AppError>> getDailyActivityDetail(
+    String activityDate,
+  ) async =>
+      detailsByDate[activityDate] ??
+      Err(AppError.fromCode('INTERNAL_SERVER_ERROR'));
+
+  @override
+  Future<Result<DailyActivityDetail, AppError>> saveRouteAllocations({
+    required String activityDate,
+    required List<RouteSegmentAllocationInput> allocations,
+  }) async => Err(AppError.fromCode('INTERNAL_SERVER_ERROR'));
+
+  @override
+  Future<Result<DailyActivityDetail, AppError>> deleteRouteAllocation({
+    required String activityDate,
+    required String allocationId,
+  }) async => Err(AppError.fromCode('INTERNAL_SERVER_ERROR'));
+
+  @override
+  Future<Result<WastePointsBboxResponse, AppError>> queryWastePoints({
+    required double minLat,
+    required double minLon,
+    required double maxLat,
+    required double maxLon,
+    required int zoom,
+    List<WasteFractionCode> fractions = const <WasteFractionCode>[],
+  }) async => const Ok(
+    WastePointsBboxResponse(
+      attributionBannerRu: WastePointsBboxResponse.defaultAttributionBannerRu,
+      totalReturned: 0,
+      points: <WastePointMapItem>[],
+    ),
+  );
+
+  @override
+  Future<Result<WastePointDetail, AppError>> getWastePointDetail(
+    String pointId,
+  ) async => Err(AppError.fromCode('WASTE_POINT_NOT_FOUND'));
+
+  @override
+  Future<Result<WastePointReportCreatedResponse, AppError>>
+  submitWastePointReport({
+    required String pointId,
+    required ReportType reportType,
+    String? comment,
+    required double userLat,
+    required double userLon,
+  }) async => Err(AppError.fromCode('VALIDATION_ERROR'));
+
+  @override
+  Future<Result<WastePointDetail, AppError>> suggestWastePoint(
+    SuggestWastePointRequest req,
+  ) async => Err(AppError.fromCode('VALIDATION_ERROR'));
+
+  @override
+  Future<void> setGpsTrackingEnabled(
+    bool enabled, {
+    int? intervalSeconds,
+  }) async {
+    return;
+  }
+
+  @override
+  Stream<bool> get gpsTrackingStateStream => _gpsCtrl.stream;
+
+  @override
+  Stream<({double lat, double lon, double accuracy})>
+  get currentPositionStream => _posCtrl.stream;
+
+  @override
+  Future<({double lat, double lon, double accuracy})?>
+  getLastKnownOrCurrentPosition() async => null;
+
+  Future<void> close() async {
+    await _summaryCtrl.close();
+    await _gpsCtrl.close();
+    await _posCtrl.close();
+  }
+}
+
+final class _FakeShopRepo() implements ShopRepository {
+  ShopCatalogResponse catalog = const ShopCatalogResponse(
+    fictionalShopBannerRu: ShopCatalogResponse.defaultBannerRu,
+    categories: <String>['Все'],
+    items: <ShopCatalogItem>[],
+  );
+
+  @override
+  Future<Result<ShopCatalogResponse, AppError>> getCatalog({
+    String? category,
+    ShopItemType? itemType,
+    String? search,
+  }) async => Ok(catalog);
+
+  @override
+  Future<Result<ShopOrderDetail, AppError>> createOrder(
+    List<({String shopItemId, int quantity})> items,
+  ) async => Err(AppError.fromCode('VALIDATION_ERROR'));
+
+  @override
+  Future<Result<ShopOrderListResponse, AppError>> getMyOrders({
+    int limit = 20,
+    int offset = 0,
+  }) async => const Ok(
+    ShopOrderListResponse(totalCount: 0, orders: <ShopOrderDetail>[]),
+  );
+
+  @override
+  Future<Result<PointLedgerListResponse, AppError>> getPointLedger({
+    int limit = 20,
+    int offset = 0,
+  }) async => const Ok(
+    PointLedgerListResponse(
+      pointsBalance: 500,
+      lifetimePointsEarned: 1000,
+      totalCount: 0,
+      items: <PointLedgerItem>[],
+    ),
+  );
+
+  @override
+  Future<Result<UserProfile, AppError>> activateStreakFreeze() async =>
+      Ok(_testUserProfile());
+}
 
 void main() {
   late String schemaSql;
@@ -333,6 +591,39 @@ void main() {
         overview?.friends.map((f) => f.userId).toSet(),
         equals(<String>{'u-friend-1', 'u-friend-2'}),
       );
+
+      // Refreshing friends preserves self's leaderboard row saved by StatsSqliteDao.
+      await friendsDao.replaceCachedFriends(
+        const FriendsOverviewResponse(
+          myFriendCode: 'ECO-SELF-9999',
+          friends: <FriendProfileSummary>[
+            FriendProfileSummary(
+              friendshipId: 'fs-3',
+              userId: 'u-friend-3',
+              displayName: 'Friend Three',
+              friendCode: 'ECO-FRND-3333',
+              status: .accepted,
+              currentStreakDays: 4,
+              isStatsVisibleToFriends: true,
+              canSendWakeupNudgeToday: true,
+              weeklyCo2SavedGrams: 700,
+              weeklySteps: 7000,
+            ),
+          ],
+          incomingRequests: <FriendProfileSummary>[],
+          outgoingRequests: <FriendProfileSummary>[],
+        ),
+      );
+      final afterRows = await db.query('cached_friends_leaderboard');
+      final afterById = <String, Map<String, Object?>>{
+        for (final row in afterRows)
+          if (row['friend_user_id'] case final String uid) uid: row,
+      };
+      expect(afterById.containsKey('u-self'), isTrue);
+      expect(afterById['u-self']?['weekly_co2_saved_grams'], equals(900));
+      expect(afterById.containsKey('u-friend-3'), isTrue);
+      expect(afterById.containsKey('u-friend-1'), isFalse);
+      expect(afterById.containsKey('u-friend-2'), isFalse);
     });
   });
 
@@ -350,6 +641,426 @@ void main() {
       expect(results, equals(<int?>[4321, 4321]));
 
       await bridge.stopLivePedometer();
+      bridge.startLivePedometer();
+      await bridge.stopLivePedometer();
+      await bridge.dispose();
+    });
+  });
+
+  group('MapActivityBloc date selection & error clearing', () {
+    test('MapDateSelected clears previous detail while loading and on non-offline error', () async {
+      final mapRepo = _FakeMapRepo();
+      final profileRepo = _FakeProfileRepo();
+      addTearDown(() async {
+        await mapRepo.close();
+        await profileRepo.close();
+      });
+
+      const dateA = '2026-11-30';
+      const dateB = '2026-11-29';
+      final detailA = DailyActivityDetail(
+        summary: DailyActivitySummary.emptyForDate(dateA),
+        isEditable: true,
+        totalGpsWalkingDistanceM: 1200.0,
+        trackPoints: const <GpsTrackPointClassified>[],
+        allocations: const <RouteSegmentAllocationItem>[],
+        co2DeltaAppliedGrams: 0,
+      );
+      mapRepo.detailsByDate[dateA] = Ok(detailA);
+      mapRepo.detailsByDate[dateB] = Err(
+        AppError.fromCode('INTERNAL_SERVER_ERROR'),
+      );
+
+      final bloc = MapActivityBloc(mapRepo, profileRepo);
+      addTearDown(bloc.close);
+
+      bloc.add(const MapStarted(initialDateIso: dateA));
+      await bloc.stream.firstWhere(
+        (s) => s is MapActivityReady && s.routeView.detail != null,
+      );
+
+      final emitted = <MapActivityState>[];
+      final sub = bloc.stream.listen(emitted.add);
+      addTearDown(sub.cancel);
+
+      bloc.add(const MapDateSelected(dateB));
+      await bloc.stream.firstWhere(
+        (s) =>
+            s is MapActivityReady &&
+            s.routeView.selectedDateIso == dateB &&
+            !s.routeView.isLoading,
+      );
+
+      expect(emitted.length, greaterThanOrEqualTo(2));
+      final loadingReady = emitted.first as MapActivityReady;
+      expect(loadingReady.routeView.selectedDateIso, equals(dateB));
+      expect(loadingReady.routeView.isLoading, isTrue);
+      expect(loadingReady.routeView.detail, isNull);
+
+      final failedReady = emitted.last as MapActivityReady;
+      expect(failedReady.routeView.selectedDateIso, equals(dateB));
+      expect(failedReady.routeView.isLoading, isFalse);
+      expect(failedReady.routeView.detail, isNull);
+      expect(failedReady.bannerError?.code, equals('INTERNAL_SERVER_ERROR'));
+    });
+  });
+
+  group('ShopBloc cart reconciliation & cap feedback', () {
+    test('reconciles cart on catalog refresh and emits cap message when limit reached', () async {
+      final shopRepo = _FakeShopRepo();
+      final profileRepo = _FakeProfileRepo();
+      addTearDown(profileRepo.close);
+
+      const itemCoffee = ShopCatalogItem(
+        id: 'item-coffee',
+        sku: 'COFFEE-1',
+        itemType: .partnerCoupon,
+        title: 'Кофе',
+        subtitle: 'Эко-кофейня',
+        description: 'Скидка',
+        pricePoints: 100,
+        stockQuantity: 5,
+        maxPerUserPerDay: 2,
+        imageAssetKey: 'coffee',
+      );
+      const itemBottle = ShopCatalogItem(
+        id: 'item-bottle',
+        sku: 'BOTTLE-1',
+        itemType: .partnerQr,
+        title: 'Бутылка',
+        subtitle: 'Спорт',
+        description: 'Многоразовая',
+        pricePoints: 200,
+        stockQuantity: 3,
+        maxPerUserPerDay: 3,
+        imageAssetKey: 'bottle',
+      );
+      shopRepo.catalog = const ShopCatalogResponse(
+        fictionalShopBannerRu: ShopCatalogResponse.defaultBannerRu,
+        categories: <String>['Все'],
+        items: <ShopCatalogItem>[itemCoffee, itemBottle],
+      );
+
+      final bloc = ShopBloc(shopRepo, profileRepo);
+      addTearDown(bloc.close);
+
+      bloc.add(const ShopCatalogRequested());
+      await bloc.stream.firstWhere((s) => s is ShopLoaded);
+
+      bloc.add(const ShopItemAddedToCart(itemCoffee));
+      final afterFirst = await bloc.stream.firstWhere(
+        (s) => s is ShopLoaded && s.cartItemCount == 1,
+      ) as ShopLoaded;
+      expect(afterFirst.feedbackMessage, equals('«Кофе» добавлен в корзину'));
+
+      bloc.add(const ShopItemAddedToCart(itemCoffee));
+      final afterSecond = await bloc.stream.firstWhere(
+        (s) => s is ShopLoaded && s.cartItemCount == 2,
+      ) as ShopLoaded;
+      expect(afterSecond.feedbackMessage, equals('«Кофе» добавлен в корзину'));
+
+      bloc.add(const ShopItemAddedToCart(itemCoffee));
+      final afterCap = await bloc.stream.firstWhere(
+        (s) =>
+            s is ShopLoaded &&
+            s.feedbackMessage == 'Достигнут лимит для «Кофе» (2 шт.)',
+      ) as ShopLoaded;
+      expect(afterCap.cart.single.quantity, equals(2));
+
+      bloc.add(const ShopItemAddedToCart(itemBottle));
+      await bloc.stream.firstWhere(
+        (s) => s is ShopLoaded && s.cart.length == 2,
+      );
+
+      const updatedCoffee = ShopCatalogItem(
+        id: 'item-coffee',
+        sku: 'COFFEE-1',
+        itemType: .partnerCoupon,
+        title: 'Кофе',
+        subtitle: 'Эко-кофейня',
+        description: 'Скидка',
+        pricePoints: 150,
+        stockQuantity: 1,
+        maxPerUserPerDay: 2,
+        imageAssetKey: 'coffee',
+      );
+      shopRepo.catalog = const ShopCatalogResponse(
+        fictionalShopBannerRu: ShopCatalogResponse.defaultBannerRu,
+        categories: <String>['Все'],
+        items: <ShopCatalogItem>[updatedCoffee],
+      );
+
+      bloc.add(const ShopCatalogRequested());
+      final reconciled = await bloc.stream.firstWhere(
+        (s) =>
+            s is ShopLoaded &&
+            s.catalog.items.length == 1 &&
+            s.catalog.items.first.pricePoints == 150,
+      ) as ShopLoaded;
+
+      expect(reconciled.cart.length, equals(1));
+      expect(reconciled.cart.single.item.id, equals('item-coffee'));
+      expect(reconciled.cart.single.item.pricePoints, equals(150));
+      expect(reconciled.cart.single.quantity, equals(1));
+    });
+  });
+
+  group('TokenRefreshInterceptor deadlock & 403/200 safety', () {
+    test('retried request failing with 422 completes without QueuedInterceptor deadlock', () async {
+      final tokenStore = InMemoryTokenStore();
+      await tokenStore.saveTokens(
+        accessToken: 'expired-access',
+        refreshToken: 'valid-refresh',
+      );
+      var forceLogoutCount = 0;
+
+      final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:8000'))
+        ..httpClientAdapter = _FakeAdapter((options) async {
+          if (options.path.contains('/auth/refresh')) {
+            return _jsonResponseBody(200, <String, Object?>{
+              'access_token': 'fresh-access',
+              'refresh_token': 'fresh-refresh',
+              'expires_in_seconds': 900,
+            });
+          }
+          if (options.headers['Authorization'] == 'Bearer fresh-access') {
+            return _jsonResponseBody(422, <String, Object?>{
+              'error_code': 'VALIDATION_ERROR',
+            });
+          }
+          return _jsonResponseBody(401, <String, Object?>{
+            'error_code': 'AUTH_TOKEN_EXPIRED',
+          });
+        });
+
+      final client = DioClient(
+        tokenStore: tokenStore,
+        dio: dio,
+        onForceLogout: () => forceLogoutCount += 1,
+      );
+
+      final res = await client
+          .get<Object?>('/api/v1/users/me', parser: (d) => d)
+          .timeout(const Duration(seconds: 3));
+      expect(res.isErr, isTrue);
+      expect(res.errorOrNull?.code, equals('VALIDATION_ERROR'));
+      expect(forceLogoutCount, equals(0));
+      expect(await tokenStore.getAccessToken(), equals('fresh-access'));
+      expect(await tokenStore.getRefreshToken(), equals('fresh-refresh'));
+    });
+
+    test(
+      'preserves tokens on 403 gate/proxy and HTTP 200 refresh without tokens',
+      () async {
+        final tokenStore = InMemoryTokenStore();
+        await tokenStore.saveTokens(
+          accessToken: 'expired-access',
+          refreshToken: 'valid-refresh',
+        );
+        var forceLogoutCount = 0;
+
+        final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:8000'));
+        final client = DioClient(
+          tokenStore: tokenStore,
+          dio: dio,
+          onForceLogout: () => forceLogoutCount += 1,
+        );
+
+        for (final scenario in <(int status, Map<String, Object?> body)>[
+          (403, <String, Object?>{'error_code': 'FZ152_CONSENT_REVOKED'}),
+          (403, <String, Object?>{'message': 'proxy blocked'}),
+          (200, <String, Object?>{'html': 'captive_portal'}),
+        ]) {
+          dio.httpClientAdapter = _FakeAdapter((options) async {
+            if (options.path.contains('/auth/refresh')) {
+              return _jsonResponseBody(scenario.$1, scenario.$2);
+            }
+            return _jsonResponseBody(401, <String, Object?>{
+              'error_code': 'AUTH_TOKEN_EXPIRED',
+            });
+          });
+
+          final res = await client.get<Object?>(
+            '/api/v1/users/me',
+            parser: (d) => d,
+          );
+          expect(res.isErr, isTrue);
+          expect(forceLogoutCount, equals(0));
+          expect(await tokenStore.getAccessToken(), equals('expired-access'));
+          expect(await tokenStore.getRefreshToken(), equals('valid-refresh'));
+        }
+      },
+    );
+  });
+
+  group('OutboxDispatcher FIFO barrier & forceLogout pause', () {
+    test('blocks newer delete behind retry_wait upsert and avoids coalescing behind in_flight', () async {
+      final db = await openMemoryDb();
+      final executedOps = <String>[];
+      var forceLogoutCalls = 0;
+      const baseNowMs = 1700000000000;
+
+      final outbox = OutboxDispatcher(
+        onForceLogout: () => forceLogoutCalls += 1,
+        networkSender: (item) async {
+          executedOps.add(item.operationType);
+          return const OutboxSendSuccess(<String, Object?>{});
+        },
+      );
+
+      await db.insert(OutboxDispatcher.tableName, <String, Object?>{
+        'idempotency_key': '01930000-0000-7000-8000-000000000001',
+        'operation_type': 'upsert_segment_allocation',
+        'http_method': 'PUT',
+        'endpoint_path': '/api/v1/activity/daily/2026-12-01/allocations',
+        'payload_json': jsonEncode(<String, Object?>{
+          'activity_date': '2026-12-01',
+          'allocations': <Object?>[],
+        }),
+        'retry_count': 1,
+        'max_retries': 12,
+        'next_retry_at_ms': baseNowMs + 60000,
+        'status': OutboxDispatcher.statusPending,
+        'created_at_ms': baseNowMs,
+      });
+      await db.insert(OutboxDispatcher.tableName, <String, Object?>{
+        'idempotency_key': '01930000-0000-7000-8000-000000000002',
+        'operation_type': 'delete_segment_allocation',
+        'http_method': 'DELETE',
+        'endpoint_path': '/api/v1/activity/daily/2026-12-01/allocations/a1',
+        'payload_json': jsonEncode(<String, Object?>{
+          'activity_date': '2026-12-01',
+        }),
+        'retry_count': 0,
+        'max_retries': 12,
+        'next_retry_at_ms': baseNowMs,
+        'status': OutboxDispatcher.statusPending,
+        'created_at_ms': baseNowMs + 1,
+      });
+
+      await outbox.flush(nowMsOverride: baseNowMs);
+      expect(executedOps, isEmpty);
+
+      // Once the earlier upsert becomes ready, FIFO order executes upsert then delete.
+      await outbox.flush(nowMsOverride: baseNowMs + 60000);
+      expect(
+        executedOps,
+        equals(<String>[
+          'upsert_segment_allocation',
+          'delete_segment_allocation',
+        ]),
+      );
+
+      // Coalesce check: pending row before an in_flight upsert must not be overwritten.
+      await db.insert(OutboxDispatcher.tableName, <String, Object?>{
+        'idempotency_key': '01930000-0000-7000-8000-000000000003',
+        'operation_type': 'upsert_segment_allocation',
+        'http_method': 'PUT',
+        'endpoint_path': '/api/v1/activity/daily/2026-12-02/allocations',
+        'payload_json': jsonEncode(<String, Object?>{
+          'activity_date': '2026-12-02',
+          'allocations': <Object?>[
+            <String, Object?>{'id': 'older'},
+          ],
+        }),
+        'retry_count': 0,
+        'max_retries': 12,
+        'next_retry_at_ms': baseNowMs,
+        'status': OutboxDispatcher.statusPending,
+        'created_at_ms': baseNowMs,
+      });
+      await db.insert(OutboxDispatcher.tableName, <String, Object?>{
+        'idempotency_key': '01930000-0000-7000-8000-000000000004',
+        'operation_type': 'upsert_segment_allocation',
+        'http_method': 'PUT',
+        'endpoint_path': '/api/v1/activity/daily/2026-12-02/allocations',
+        'payload_json': jsonEncode(<String, Object?>{
+          'activity_date': '2026-12-02',
+          'allocations': <Object?>[
+            <String, Object?>{'id': 'inflight'},
+          ],
+        }),
+        'retry_count': 0,
+        'max_retries': 12,
+        'next_retry_at_ms': baseNowMs,
+        'status': OutboxDispatcher.statusInFlight,
+        'created_at_ms': baseNowMs + 1,
+      });
+
+      await outbox.enqueue(
+        operationType: 'upsert_segment_allocation',
+        httpMethod: 'PUT',
+        endpointPath: '/api/v1/activity/daily/2026-12-02/allocations',
+        payloadJson: jsonEncode(<String, Object?>{
+          'activity_date': '2026-12-02',
+          'allocations': <Object?>[
+            <String, Object?>{'id': 'newest'},
+          ],
+        }),
+      );
+      final rows = await db.query(
+        OutboxDispatcher.tableName,
+        orderBy: 'outbox_id ASC',
+      );
+      expect(rows.length, equals(3));
+      expect(rows.first['payload_json'], contains('"older"'));
+      expect(rows.last['payload_json'], contains('"newest"'));
+      expect(forceLogoutCalls, equals(0));
+    });
+
+    test(
+      'forceLogout gate pauses dispatcher before invoking callback',
+      () async {
+        await openMemoryDb();
+        var forceLogoutCalls = 0;
+        late OutboxDispatcher outbox;
+        outbox = OutboxDispatcher(
+          onForceLogout: () {
+            forceLogoutCalls += 1;
+            expect(outbox.isPaused, isTrue);
+          },
+          networkSender: (_) async => OutboxSendRequiresGate(
+            AppError.fromCode('REFRESH_TOKEN_EXPIRED_OR_REVOKED'),
+          ),
+        );
+
+        await outbox.enqueue(
+          operationType: 'sync_daily_steps',
+          httpMethod: 'PUT',
+          endpointPath: '/api/v1/activity/steps/daily',
+          payloadJson: jsonEncode(<String, Object?>{
+            'activity_date': '2026-12-02',
+            'raw_sensor_steps': 500,
+          }),
+        );
+        await outbox.flush();
+        expect(forceLogoutCalls, equals(1));
+        expect(outbox.isPaused, isTrue);
+      },
+    );
+  });
+
+  group('Sensor session reset on logout', () {
+    test('StepSensorBridge and GpsForegroundService resetSessionState clear cached session data', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'ecotrack_pedometer_prev_boot_counter': 2500,
+        'ecotrack_gps_seeded_boot_offsets_v1': jsonEncode(<String, int>{
+          '2026-12-02': 2500,
+        }),
+      });
+      await openMemoryDb();
+      final bridge = StepSensorBridge();
+      await bridge.readPersistedBootCounter();
+      bridge.resetSessionState();
+      expect(bridge.latestLiveSteps, equals(0));
+      expect(bridge.authoritativeBootStepsOrNull, isNull);
+
+      final gps = GpsForegroundService(stepBridge: bridge);
+      await gps.resetSessionState();
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('ecotrack_gps_seeded_boot_offsets_v1'), isNull);
+
+      await gps.dispose();
       await bridge.dispose();
     });
   });

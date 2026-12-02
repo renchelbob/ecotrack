@@ -96,6 +96,7 @@ final class const MapRouteViewState({
   MapRouteViewState copyWith({
     String? selectedDateIso,
     DailyActivityDetail? detail,
+    bool clearDetail = false,
     List<TransportPresetItem>? presets,
     double? userCarGPerKm,
     bool? isGpsEnabled,
@@ -103,7 +104,7 @@ final class const MapRouteViewState({
     bool? isLoading,
   }) => MapRouteViewState(
     selectedDateIso: selectedDateIso ?? this.selectedDateIso,
-    detail: detail ?? this.detail,
+    detail: clearDetail ? null : (detail ?? this.detail),
     presets: presets ?? this.presets,
     userCarGPerKm: userCarGPerKm ?? this.userCarGPerKm,
     isGpsEnabled: isGpsEnabled ?? this.isGpsEnabled,
@@ -321,6 +322,7 @@ final class MapActivityBloc(
         ready.copyWith(
           routeView: ready.routeView.copyWith(
             selectedDateIso: event.activityDate,
+            clearDetail: true,
             isLoading: true,
           ),
           clearFeedback: true,
@@ -332,6 +334,7 @@ final class MapActivityBloc(
           current.copyWith(
             routeView: current.routeView.copyWith(
               detail: res.valueOrNull,
+              clearDetail: res.valueOrNull == null,
               isLoading: false,
             ),
             bannerError: res.errorOrNull,
@@ -810,6 +813,7 @@ final class MapActivityBloc(
           routeView: ready.routeView.copyWith(
             userCarGPerKm:
                 event.profile.personalVehicle?.computedCo2GPerKm ?? 192.0,
+            isGpsEnabled: event.profile.isGpsTrackingEnabled,
             gpsIntervalSeconds: event.profile.gpsIntervalSeconds,
           ),
         ),

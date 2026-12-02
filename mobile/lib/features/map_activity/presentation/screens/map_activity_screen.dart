@@ -483,6 +483,9 @@ final class _MapActivityScreenState() extends State<MapActivityScreen> {
           initialCenter: center,
           tileCacheStore: _tileCacheStore,
           tileUrlTemplate: _effectiveTileUrl,
+          fallbackTileUrl: widget.tileUrlTemplate == null
+              ? _fallbackMapTileUrlTemplate
+              : null,
         ),
       ),
     );
@@ -550,6 +553,9 @@ final class _MapActivityScreenState() extends State<MapActivityScreen> {
                 mapController: _mapController,
                 tileCacheStore: _tileCacheStore,
                 tileUrlTemplate: _effectiveTileUrl,
+                fallbackTileUrl: widget.tileUrlTemplate == null
+                    ? _fallbackMapTileUrlTemplate
+                    : null,
                 segmentHitNotifier: _segmentHitNotifier,
                 currentZoom: _currentZoom,
                 selectedSegment: state.mode == .myRoutes
@@ -603,6 +609,7 @@ final class const _MapViewportStack({
   required final MapController mapController,
   required final CacheStore tileCacheStore,
   required final String tileUrlTemplate,
+  final String? fallbackTileUrl,
   required final LayerHitNotifier<int> segmentHitNotifier,
   required final double currentZoom,
   required final _SegmentSelectionView? selectedSegment,
@@ -641,11 +648,11 @@ final class const _MapViewportStack({
             children: [
               TileLayer(
                 urlTemplate: tileUrlTemplate,
-                fallbackUrl: _fallbackMapTileUrlTemplate,
+                fallbackUrl: fallbackTileUrl,
                 tileProvider: CachedTileProvider(
                   store: tileCacheStore,
                   headers: <String, String>{'User-Agent': _mapTileUserAgent},
-                  maxStale: const Duration(days: 14),
+                  maxStale: const Duration(days: 30),
                 ),
               ),
               if (ready.mode == .myRoutes) ...[
@@ -2112,6 +2119,7 @@ final class const _SuggestWastePointSheet({
   required final LatLng initialCenter,
   required final CacheStore tileCacheStore,
   required final String tileUrlTemplate,
+  final String? fallbackTileUrl,
 }) extends StatefulWidget {
   @override
   State<_SuggestWastePointSheet> createState() =>
@@ -2248,13 +2256,13 @@ final class _SuggestWastePointSheetState()
                           children: [
                             TileLayer(
                               urlTemplate: widget.tileUrlTemplate,
-                              fallbackUrl: _fallbackMapTileUrlTemplate,
+                              fallbackUrl: widget.fallbackTileUrl,
                               tileProvider: CachedTileProvider(
                                 store: widget.tileCacheStore,
                                 headers: <String, String>{
                                   'User-Agent': _mapTileUserAgent,
                                 },
-                                maxStale: const Duration(days: 14),
+                                maxStale: const Duration(days: 30),
                               ),
                             ),
                           ],

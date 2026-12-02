@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:ecotrack_mobile/core/error/app_error.dart';
 import 'package:ecotrack_mobile/core/error/result.dart';
@@ -46,9 +48,22 @@ final class DioClient({
         headers: const <String, Object?>{'Accept': 'application/json'},
       ),
     );
-    if (dio != null) {
-      _bareRefreshDio.httpClientAdapter = dio.httpClientAdapter;
-    }
+    _bareRefreshDio.httpClientAdapter = _DelegatingHttpClientAdapter(
+      () => _dio.httpClientAdapter,
+    );
+    _bareRefreshDio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          final currentBaseUrl = _dio.options.baseUrl;
+          if (currentBaseUrl.isNotEmpty &&
+              options.baseUrl == _bareRefreshDio.options.baseUrl) {
+            _bareRefreshDio.options.baseUrl = currentBaseUrl;
+            options.baseUrl = currentBaseUrl;
+          }
+          handler.next(options);
+        },
+      ),
+    );
 
     _errorMapper = ErrorCatalogMapperInterceptor(
       onForceLogout: onForceLogout,
@@ -60,7 +75,7 @@ final class DioClient({
       const IdempotencyKeyInterceptor(),
       TokenRefreshInterceptor(
         tokenStore: tokenStore,
-        retryDio: _dio,
+        retryDio: _bareRefreshDio,
         bareRefreshDio: _bareRefreshDio,
         onForceLogout: onForceLogout,
       ),
@@ -204,5 +219,21 @@ final class DioClient({
     } on DioException catch (err) {
       return Err<T, AppError>(_errorMapper.mapDioException(err));
     }
+  }
+}
+
+final class _DelegatingHttpClientAdapter(
+  final HttpClientAdapter Function() _resolveAdapter,
+) implements HttpClientAdapter {
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) => _resolveAdapter().fetch(options, requestStream, cancelFuture);
+
+  @override
+  void close({bool force = false}) {
+    return;
   }
 }

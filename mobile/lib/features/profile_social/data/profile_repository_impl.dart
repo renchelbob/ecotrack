@@ -410,6 +410,8 @@ final class ProfileRepositoryImpl(
       final prefs = await SharedPreferences.getInstance();
       await prefs.clear();
       await _tokenStore.clearTokens();
+      stepBridge?.resetSessionState();
+      await gpsService?.resetSessionState();
       return Ok(value);
     }
 
