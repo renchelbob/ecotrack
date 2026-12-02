@@ -911,4 +911,60 @@ INSERT INTO shop_items (
     )
 ON CONFLICT (sku) DO NOTHING;
 
+-- -----------------------------------------------------------------------------
+-- 10. BACKEND INTERNAL STATE SCHEMA (IDEMPOTENCY, SNAPSHOTS, STREAK & TZ STATE)
+-- -----------------------------------------------------------------------------
+CREATE SCHEMA IF NOT EXISTS backend_internal;
+
+CREATE TABLE IF NOT EXISTS backend_internal.mutation_receipts (
+    scope TEXT NOT NULL,
+    key UUID NOT NULL,
+    operation TEXT NOT NULL,
+    payload_hash BYTEA NOT NULL,
+    response BYTEA NOT NULL,
+    user_id UUID REFERENCES public.users(id) ON DELETE CASCADE,
+    expires_at TIMESTAMPTZ,
+    PRIMARY KEY (scope, key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_backend_internal_mutation_receipts_user_id
+    ON backend_internal.mutation_receipts (user_id);
+
+CREATE INDEX IF NOT EXISTS idx_backend_internal_mutation_receipts_expires_at
+    ON backend_internal.mutation_receipts (expires_at)
+    WHERE expires_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS backend_internal.order_balances (
+    order_id UUID PRIMARY KEY REFERENCES public.shop_orders(id) ON DELETE CASCADE,
+    remaining_balance INTEGER NOT NULL CHECK (remaining_balance >= 0)
+);
+
+CREATE TABLE IF NOT EXISTS backend_internal.step_sync_days (
+    summary_id UUID PRIMARY KEY REFERENCES public.daily_step_summaries(id) ON DELETE CASCADE
+);
+
+CREATE OR REPLACE FUNCTION backend_internal.current_timezone_offset(account_id UUID)
+RETURNS INTEGER
+LANGUAGE sql
+STABLE
+AS $$
+    SELECT COALESCE((
+        SELECT d.timezone_offset_minutes
+        FROM public.daily_step_summaries d
+        JOIN backend_internal.step_sync_days s ON s.summary_id = d.id
+        WHERE d.user_id = account_id
+        ORDER BY d.last_synced_at DESC, d.activity_date DESC
+        LIMIT 1
+    ), 180)
+$$;
+
+CREATE TABLE IF NOT EXISTS backend_internal.streak_days (
+    user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    activity_date DATE NOT NULL,
+    prior_date DATE,
+    prior_streak INTEGER NOT NULL,
+    used_freeze BOOLEAN NOT NULL,
+    PRIMARY KEY (user_id, activity_date)
+);
+
 COMMIT;
