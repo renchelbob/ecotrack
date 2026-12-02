@@ -10,7 +10,7 @@ from app.api.v1.auth_models import UserProfileResponse
 from app.api.v1.ledger_shop_models import CartLineInput, ShopOrderDetail, ShopOrderListResponse
 from app.application.activity_service import assert_activity_access
 from app.application.social_service import lock_active_account
-from app.infrastructure.db.idempotency import claim_in_flight_key, replay_mutation
+from app.infrastructure.db.idempotency import claim_ledger_key, replay_mutation
 from app.infrastructure.db.repositories import badge_repo, ledger_shop_repo, social_repo, user_repo
 from app.infrastructure.db.transactions import lock_cross_user_mutations, retry_deadlock
 
@@ -187,7 +187,7 @@ async def _checkout(
     quantities: Counter[UUID] = Counter()
     for line in cart:
         quantities[line.shop_item_id] += line.quantity
-    await claim_in_flight_key(connection, key)
+    await claim_ledger_key(connection, key)
     await lock_cross_user_mutations(connection)
     await user_repo.lock_user(connection, user_id, session_id=session_id)
     user = await shop_user(connection, user_id)

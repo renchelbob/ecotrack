@@ -218,6 +218,33 @@ def test_oauth_provider_wait_does_not_hold_database_connection(
         assert call.result(timeout=5).status_code == 200
 
 
+def test_oauth_database_retry_does_not_redeem_code_again(
+    oauth_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    exchange_code = auth_routes.exchange_yandex_code
+    sign_in = auth_routes.sign_in
+    exchanges = sign_ins = 0
+
+    async def count_exchange(settings: Settings, code: str, verifier: str) -> OAuthIdentity:
+        nonlocal exchanges
+        exchanges += 1
+        return await exchange_code(settings, code, verifier)
+
+    async def sign_in_after_retry(connection: asyncpg.Connection, *args, **kwargs):
+        nonlocal sign_ins
+        sign_ins += 1
+        if sign_ins == 1:
+            await connection.execute("DO $$ BEGIN RAISE deadlock_detected; END $$")
+        return await sign_in(connection, *args, **kwargs)
+
+    monkeypatch.setattr(auth_routes, "exchange_yandex_code", count_exchange)
+    monkeypatch.setattr(auth_routes, "sign_in", sign_in_after_retry)
+    key = str(uuid7())
+    response = exchange(oauth_client, key=key)
+    assert exchange(oauth_client, key=key) == response
+    assert (exchanges, sign_ins) == (1, 2)
+
+
 @pytest.mark.parametrize(
     "token_payload", [{"access_token": "vk-token", "state": "vk-state"}, None, [], 42]
 )

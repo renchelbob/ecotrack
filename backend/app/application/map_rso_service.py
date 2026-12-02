@@ -15,7 +15,7 @@ from app.api.v1.map_rso_models import (
 from app.application.activity_service import assert_activity_access
 from app.application.social_service import require_active_account
 from app.domain.rso_trust import BASE_TRUST_DELTA
-from app.infrastructure.db.idempotency import claim_in_flight_key
+from app.infrastructure.db.idempotency import claim_ledger_key
 from app.infrastructure.db.repositories import badge_repo, map_rso_repo, user_repo
 from app.infrastructure.db.transactions import retry_deadlock
 
@@ -60,7 +60,7 @@ async def report_point(
     session_id: UUID | None = None,
 ) -> WastePointReportCreatedResponse:
     async with connection.transaction():
-        await claim_in_flight_key(connection, key)
+        await claim_ledger_key(connection, key)
         await user_repo.lock_user(connection, user_id, session_id=session_id)
         await require_active_account(connection, user_id)
         previous = await connection.fetchrow(

@@ -54,7 +54,7 @@ async def ingest_track(
 ) -> GpsTrackPointsBatchResponse:
     async with connection.transaction():
         if key is not None:
-            await wait_for_in_flight_key(connection, key)
+            await wait_for_in_flight_key(connection, str(user_id), key)
         await lock_user(connection, user_id, session_id=session_id)
         user = await route_context(connection, user_id)
         assert_activity_access(user)
@@ -246,7 +246,7 @@ async def save_allocations(
 ) -> DailyActivityDetailResponse:
     async with connection.transaction():
         if key is not None:
-            await claim_in_flight_key(connection, key)
+            await claim_in_flight_key(connection, str(user_id), key)
         user, summary, track = await _lock_edit_context(
             connection, user_id, activity_date, session_id
         )

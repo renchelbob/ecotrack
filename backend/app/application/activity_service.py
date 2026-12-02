@@ -8,7 +8,7 @@ from app.api.errors import CatalogException
 from app.api.v1.activity_models import DailyActivitySummaryResponse, SyncDailyStepsRequest
 from app.application.auth_service import AccessSession
 from app.domain.hybrid_co2 import automatic_emissions, calculate_step_reward_delta
-from app.infrastructure.db.idempotency import claim_in_flight_key, replay_mutation
+from app.infrastructure.db.idempotency import claim_in_flight_key, claim_ledger_key, replay_mutation
 from app.infrastructure.db.repositories import badge_repo, social_repo, user_repo
 from app.infrastructure.db.transactions import lock_cross_user_mutations, retry_deadlock
 
@@ -148,7 +148,7 @@ async def sync_steps(
         raise CatalogException("ACTIVITY_DATE_IN_FUTURE")
     if body.raw_sensor_steps > 100_000:
         async with connection.transaction():
-            await claim_in_flight_key(connection, key)
+            await claim_in_flight_key(connection, str(user_id), key)
             user = await _activity_user(connection, user_id, session)
             if await connection.fetchval(
                 "SELECT 1 FROM backend_internal.mutation_receipts WHERE scope = $1 AND key = $2",
@@ -160,6 +160,7 @@ async def sync_steps(
         raise CatalogException("ANTIFRAUD_DAILY_STEP_CAP_EXCEEDED")
 
     async def apply_steps() -> DailyActivitySummaryResponse:
+        await claim_ledger_key(connection, key)
         await lock_cross_user_mutations(connection)
         user = await _activity_user(connection, user_id, session)
         replay = await _read_previous_request(connection, key, user_id, body.activity_date)

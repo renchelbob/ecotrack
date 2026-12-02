@@ -50,9 +50,9 @@ async def replay_mutation[T: BaseModel | None](
     digest = _payload_hash(payload, encryption_key)
     async with connection.transaction():
         if fail_if_busy:
-            await claim_in_flight_key(connection, key)
+            await claim_in_flight_key(connection, scope, key)
         else:
-            await wait_for_in_flight_key(connection, key)
+            await wait_for_in_flight_key(connection, scope, key)
         row = await connection.fetchrow(_SELECT_RECEIPT, scope, key)
         if row is not None:
             if authorize_replay is not None:
@@ -105,7 +105,7 @@ class OAuthExchangeReceipt:
     @retry_deadlock
     async def reserve(self, connection: asyncpg.Connection) -> AuthSessionResponse | None:
         async with connection.transaction():
-            await claim_in_flight_key(connection, self.key)
+            await claim_in_flight_key(connection, "oauth", self.key)
             row = await connection.fetchrow(_SELECT_RECEIPT, "oauth", self.key)
             if row is not None:
                 if not row["expired"]:
@@ -140,7 +140,7 @@ class OAuthExchangeReceipt:
         ttl: timedelta,
     ) -> AuthSessionResponse:
         async with connection.transaction():
-            await wait_for_in_flight_key(connection, self.key)
+            await wait_for_in_flight_key(connection, "oauth", self.key)
             row = await connection.fetchrow(
                 """
                 SELECT key FROM backend_internal.mutation_receipts
@@ -198,15 +198,24 @@ async def purge_expired_receipts(connection: asyncpg.Connection, limit: int) -> 
     return deleted
 
 
-async def claim_in_flight_key(connection: asyncpg.Connection, key: UUID) -> None:
-    # The established ledger/order lock namespace is global because keys are unique
-    # in those tables. The surrounding transaction releases the lock on exit.
+async def _claim_in_flight_lock(connection: asyncpg.Connection, lock_key: str) -> None:
     if not await connection.fetchval(
-        "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 1))", str(key)
+        "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 1))", lock_key
     ):
         raise CatalogException("IDEMPOTENCY_IN_FLIGHT")
 
 
-async def wait_for_in_flight_key(connection: asyncpg.Connection, key: UUID) -> None:
+async def claim_in_flight_key(connection: asyncpg.Connection, scope: str, key: UUID) -> None:
+    await _claim_in_flight_lock(connection, f"{scope}:{key}")
+
+
+async def wait_for_in_flight_key(connection: asyncpg.Connection, scope: str, key: UUID) -> None:
     # Some operations support natural retries but have no declared in-flight 409 response.
-    await connection.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 1))", str(key))
+    await connection.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 1))", f"{scope}:{key}"
+    )
+
+
+async def claim_ledger_key(connection: asyncpg.Connection, key: UUID) -> None:
+    # Orders, step rewards and point reports share the globally unique ledger key.
+    await _claim_in_flight_lock(connection, str(key))

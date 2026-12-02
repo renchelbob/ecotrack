@@ -1,10 +1,44 @@
+import asyncio
 import os
 from uuid import uuid4, uuid7
 
 import asyncpg
 import pytest
 
+from app.api.errors import CatalogException
+from app.infrastructure.db.idempotency import (
+    claim_in_flight_key,
+    claim_ledger_key,
+    wait_for_in_flight_key,
+)
+
 pytestmark = pytest.mark.skipif("TEST_DATABASE_URL" not in os.environ, reason="requires PostGIS")
+
+
+@pytest.mark.asyncio
+async def test_receipt_lock_contention_is_limited_to_the_same_scope() -> None:
+    dsn = os.environ["TEST_DATABASE_URL"]
+    first = await asyncpg.connect(dsn)
+    try:
+        second = await asyncpg.connect(dsn)
+        try:
+            scope, other_scope = str(uuid4()), str(uuid4())
+            key = uuid7()
+            async with first.transaction(), second.transaction():
+                await wait_for_in_flight_key(first, scope, key)
+                with pytest.raises(CatalogException, match="IDEMPOTENCY_IN_FLIGHT"):
+                    await claim_in_flight_key(second, scope, key)
+                async with asyncio.timeout(3):
+                    await wait_for_in_flight_key(second, other_scope, key)
+                with pytest.raises(CatalogException, match="IDEMPOTENCY_IN_FLIGHT"):
+                    await claim_in_flight_key(first, other_scope, key)
+                await claim_ledger_key(second, key)
+                with pytest.raises(CatalogException, match="IDEMPOTENCY_IN_FLIGHT"):
+                    await claim_ledger_key(first, key)
+        finally:
+            await second.close()
+    finally:
+        await first.close()
 
 
 @pytest.mark.asyncio
