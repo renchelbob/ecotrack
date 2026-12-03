@@ -712,12 +712,18 @@ final class const _MapViewportStack({
                       context.read<MapActivityBloc>().add(MapModeToggled(m)),
                 ),
               ),
-              if (ready.mode == .myRoutes)
+              if (ready.mode == .myRoutes) ...[
                 _RoutesSubHeaderControls(
                   routeView: ready.routeView,
                   onOpenGpsInterval: onOpenGpsInterval,
-                )
-              else
+                ),
+                if (ready.routeView.isLoading)
+                  const LinearProgressIndicator(
+                    minHeight: 2,
+                    color: EcoColors.inkPrimary,
+                    backgroundColor: EcoColors.surfaceSubtle,
+                  ),
+              ] else
                 _FractionFilterBar(
                   activeFilters: ready.wasteView.activeFilters,
                   isLoading: ready.wasteView.isLoadingPoints,

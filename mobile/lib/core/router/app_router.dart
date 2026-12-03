@@ -120,9 +120,12 @@ final class AppRouter._() {
                     final mode = modeParam == 'rso'
                         ? MapScreenMode.recyclingMap
                         : MapScreenMode.myRoutes;
+                    final rawDate = state.uri.queryParameters['date'];
                     return MapActivityScreen(
                       initialMode: mode,
-                      initialDateIso: state.uri.queryParameters['date'],
+                      initialDateIso: rawDate != null
+                          ? MapActivityBloc.normalizeActivityDate(rawDate)
+                          : null,
                     );
                   },
                 ),

@@ -23,13 +23,17 @@ final class const FriendsLoaded({
     String? inlineErrorText,
     String? feedbackMessage,
     bool clearErrors = false,
+    bool clearActiveError = false,
+    bool clearInlineError = false,
     bool clearFeedback = false,
   }) => FriendsLoaded(
     overview: overview ?? this.overview,
     isSendingRequest: isSendingRequest ?? this.isSendingRequest,
     nudgingUserIds: nudgingUserIds ?? this.nudgingUserIds,
-    activeError: clearErrors ? null : (activeError ?? this.activeError),
-    inlineErrorText: clearErrors
+    activeError: (clearErrors || clearActiveError)
+        ? null
+        : (activeError ?? this.activeError),
+    inlineErrorText: (clearErrors || clearInlineError)
         ? null
         : (inlineErrorText ?? this.inlineErrorText),
     feedbackMessage: clearFeedback
@@ -102,13 +106,13 @@ final class FriendsCubit(final FriendsRepository _friendsRepo)
         return true;
       case Err(:final error):
         if (state case final FriendsLoaded loaded) {
+          final isInline = error.clientAction == .showInline;
           emit(
             loaded.copyWith(
               isSendingRequest: false,
               activeError: error,
-              inlineErrorText: error.clientAction == .showInline
-                  ? error.uiMessageRu
-                  : null,
+              inlineErrorText: isInline ? error.uiMessageRu : null,
+              clearInlineError: !isInline,
             ),
           );
         }
@@ -206,9 +210,21 @@ final class FriendsCubit(final FriendsRepository _friendsRepo)
     }
   }
 
-  void clearError() {
+  void clearBanner() {
     if (state case final FriendsLoaded loaded) {
-      emit(loaded.copyWith(clearErrors: true, clearFeedback: true));
+      emit(loaded.copyWith(clearActiveError: true, clearFeedback: true));
+    }
+  }
+
+  void clearError({bool clearInline = false}) {
+    if (state case final FriendsLoaded loaded) {
+      emit(
+        loaded.copyWith(
+          clearActiveError: true,
+          clearInlineError: clearInline,
+          clearFeedback: true,
+        ),
+      );
     }
   }
 }

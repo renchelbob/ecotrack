@@ -164,6 +164,7 @@ final class _EcoTrackAppState()
   StreamSubscription<AuthState>? _authStateSub;
   bool _isCheckingGateSession = false;
   DateTime? _lastGateCheckAt;
+  int _sessionEpoch = 0;
 
   @override
   void initState() {
@@ -277,6 +278,10 @@ final class _EcoTrackAppState()
     deps.outboxDispatcher.pauseForGate();
     deps.stepSensorBridge.resetSessionState();
     await deps.gpsForegroundService.resetSessionState();
+    _syncStatusCubit.reset();
+    if (mounted) {
+      setState(() => _sessionEpoch += 1);
+    }
   }
 
   @override
@@ -320,6 +325,7 @@ final class _EcoTrackAppState()
         RepositoryProvider<ShopRepository>.value(value: deps.shopRepository),
       ],
       child: MultiBlocProvider(
+        key: ValueKey<int>(_sessionEpoch),
         providers: [
           BlocProvider<AuthBloc>.value(value: _authBloc),
           BlocProvider<SyncStatusCubit>.value(value: _syncStatusCubit),

@@ -185,6 +185,9 @@ final class ProfileSettingsCubit(
   Future<void> togglePushNotifications(bool enabled) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_pushPrefKey, enabled);
+    if (isClosed) {
+      return;
+    }
     if (state case final ProfileSettingsLoaded loaded) {
       emit(loaded.copyWith(pushNotificationsEnabled: enabled));
     }
@@ -193,6 +196,9 @@ final class ProfileSettingsCubit(
   Future<void> refreshConsents() async {
     if (state case final ProfileSettingsLoaded loaded) {
       final result = await _authRepo.getConsentHistory();
+      if (isClosed) {
+        return;
+      }
       switch (result) {
         case Ok(:final value):
           emit(loaded.copyWith(consents: value, clearError: true));
@@ -214,9 +220,15 @@ final class ProfileSettingsCubit(
           backgroundGeolocation: false,
         ),
       );
+      if (isClosed) {
+        return;
+      }
       switch (res) {
         case Ok():
           await _profileRepo.getProfile(forceRefresh: true);
+          if (isClosed) {
+            return;
+          }
           await load();
         case Err(:final error):
           emit(loaded.copyWith(isSaving: false, activeError: error));

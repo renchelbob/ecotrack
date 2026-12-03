@@ -142,6 +142,7 @@ final class ShopBloc(
     final ordersRes = await _shopRepo.getMyOrders();
     final profileRes = await _profileRepo.getProfile();
     final ledgerRes = await _shopRepo.getPointLedger();
+    if (isClosed) return;
 
     switch (catalogRes) {
       case Err(:final error):
@@ -151,44 +152,57 @@ final class ShopBloc(
           emit(ShopFailure(error));
         }
       case Ok(:final value):
-        final prevCart = state is ShopLoaded
-            ? (state as ShopLoaded).cart
-            : const <CartLine>[];
-        final itemsById = <String, ShopCatalogItem>{
-          for (final item in value.items) item.id: item,
-        };
-        final reconciledCart = <CartLine>[];
-        for (final line in prevCart) {
-          final freshItem = itemsById[line.item.id];
-          if (freshItem == null) {
-            continue;
-          }
-          final maxAllowed = _maxAvailableForItem(freshItem);
-          if (maxAllowed <= 0) {
-            continue;
-          }
-          reconciledCart.add(
-            CartLine(
-              item: freshItem,
-              quantity: line.quantity.clamp(1, maxAllowed),
+        final balance =
+            profileRes.valueOrNull?.pointsBalance ??
+            ledgerRes.valueOrNull?.pointsBalance;
+        if (state case final ShopLoaded loaded) {
+          emit(
+            loaded.copyWith(
+              catalog: value,
+              orders: ordersRes.valueOrNull?.orders,
+              ledger: ledgerRes.valueOrNull,
+              cart: _reconcileCartWithCatalog(loaded.cart, value.items),
+              pointsBalance: balance ?? loaded.pointsBalance,
+              bannerError: ordersRes.errorOrNull,
+              clearFeedback: ordersRes.errorOrNull == null,
+            ),
+          );
+        } else {
+          emit(
+            ShopLoaded(
+              catalog: value,
+              orders: ordersRes.valueOrNull?.orders ?? const [],
+              ledger: ledgerRes.valueOrNull,
+              pointsBalance: balance ?? 0,
+              bannerError: ordersRes.errorOrNull,
             ),
           );
         }
-        final balance =
-            profileRes.valueOrNull?.pointsBalance ??
-            ledgerRes.valueOrNull?.pointsBalance ??
-            0;
-        emit(
-          ShopLoaded(
-            catalog: value,
-            orders: ordersRes.valueOrNull?.orders ?? const [],
-            ledger: ledgerRes.valueOrNull,
-            cart: reconciledCart,
-            pointsBalance: balance,
-            bannerError: ordersRes.errorOrNull,
-          ),
-        );
     }
+  }
+
+  List<CartLine> _reconcileCartWithCatalog(
+    List<CartLine> cart,
+    List<ShopCatalogItem> catalogItems,
+  ) {
+    final itemsById = <String, ShopCatalogItem>{
+      for (final item in catalogItems) item.id: item,
+    };
+    final reconciled = <CartLine>[];
+    for (final line in cart) {
+      final freshItem = itemsById[line.item.id];
+      if (freshItem == null) {
+        continue;
+      }
+      final maxAllowed = _maxAvailableForItem(freshItem);
+      if (maxAllowed <= 0) {
+        continue;
+      }
+      reconciled.add(
+        CartLine(item: freshItem, quantity: line.quantity.clamp(1, maxAllowed)),
+      );
+    }
+    return reconciled;
   }
 
   void _onCategoryChanged(ShopCategoryChanged event, Emitter<ShopState> emit) {
@@ -296,49 +310,80 @@ final class ShopBloc(
     ShopCheckoutSubmitted event,
     Emitter<ShopState> emit,
   ) async {
-    if (state case final ShopLoaded loaded) {
-      if (loaded.cart.isEmpty) return;
-      if (loaded.cartTotalPoints > loaded.pointsBalance) {
-        emit(
-          loaded.copyWith(
-            bannerError: AppError.fromCode('INSUFFICIENT_POINTS_BALANCE'),
-          ),
-        );
+    final loaded = state;
+    if (loaded is! ShopLoaded || loaded.cart.isEmpty) return;
+    if (loaded.cartTotalPoints > loaded.pointsBalance) {
+      emit(
+        loaded.copyWith(
+          bannerError: AppError.fromCode('INSUFFICIENT_POINTS_BALANCE'),
+        ),
+      );
+      return;
+    }
+
+    emit(loaded.copyWith(isCheckingOut: true, clearFeedback: true));
+    final orderLines = loaded.cart
+        .map((l) => (shopItemId: l.item.id, quantity: l.quantity))
+        .toList();
+    final res = await _shopRepo.createOrder(orderLines);
+    if (isClosed) return;
+
+    switch (res) {
+      case Ok(:final value):
+        await _profileRepo.getProfile(forceRefresh: true);
+        final catalogRes = await _shopRepo.getCatalog();
+        final ledgerRes = await _shopRepo.getPointLedger();
+        if (isClosed) return;
+        if (state case final ShopLoaded current) {
+          emit(
+            current.copyWith(
+              isCheckingOut: false,
+              cart: const [],
+              catalog: catalogRes.valueOrNull ?? current.catalog,
+              orders: [value, ...current.orders],
+              ledger: ledgerRes.valueOrNull ?? current.ledger,
+              pointsBalance: value.remainingPointsBalance,
+              feedbackMessage: 'Заказ оформлен! Списано ${value.totalPoints} ★',
+            ),
+          );
+        }
+      case Err(:final error):
+        await _handleCheckoutError(error, emit);
+    }
+  }
+
+  Future<void> _handleCheckoutError(
+    AppError error,
+    Emitter<ShopState> emit,
+  ) async {
+    final isCatalogStale =
+        error.code == 'SHOP_ITEM_NOT_FOUND' ||
+        error.code == 'SHOP_ITEM_INACTIVE' ||
+        error.code == 'SHOP_ITEM_OUT_OF_STOCK' ||
+        error.httpStatus == 404;
+    if (isCatalogStale) {
+      final catalogRes = await _shopRepo.getCatalog();
+      if (isClosed) return;
+      if (catalogRes case Ok(value: final freshCatalog)) {
+        if (state case final ShopLoaded current) {
+          final reconciled = _reconcileCartWithCatalog(
+            current.cart,
+            freshCatalog.items,
+          );
+          emit(
+            current.copyWith(
+              isCheckingOut: false,
+              catalog: freshCatalog,
+              cart: reconciled,
+              bannerError: error,
+            ),
+          );
+        }
         return;
       }
-
-      emit(loaded.copyWith(isCheckingOut: true, clearFeedback: true));
-      final orderLines = loaded.cart
-          .map((l) => (shopItemId: l.item.id, quantity: l.quantity))
-          .toList();
-      final res = await _shopRepo.createOrder(orderLines);
-      if (isClosed) return;
-
-      switch (res) {
-        case Ok(:final value):
-          await _profileRepo.getProfile(forceRefresh: true);
-          final catalogRes = await _shopRepo.getCatalog();
-          final ledgerRes = await _shopRepo.getPointLedger();
-          if (isClosed) return;
-          if (state case final ShopLoaded current) {
-            emit(
-              current.copyWith(
-                isCheckingOut: false,
-                cart: const [],
-                catalog: catalogRes.valueOrNull ?? current.catalog,
-                orders: [value, ...current.orders],
-                ledger: ledgerRes.valueOrNull ?? current.ledger,
-                pointsBalance: value.remainingPointsBalance,
-                feedbackMessage:
-                    'Заказ оформлен! Списано ${value.totalPoints} ★',
-              ),
-            );
-          }
-        case Err(:final error):
-          if (state case final ShopLoaded current) {
-            emit(current.copyWith(isCheckingOut: false, bannerError: error));
-          }
-      }
+    }
+    if (state case final ShopLoaded current) {
+      emit(current.copyWith(isCheckingOut: false, bannerError: error));
     }
   }
 

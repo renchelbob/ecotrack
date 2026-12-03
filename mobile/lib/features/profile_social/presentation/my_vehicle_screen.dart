@@ -18,6 +18,7 @@ final class _MyVehicleScreenState() extends State<MyVehicleScreen> {
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _consumptionController = TextEditingController();
   bool _syncedControllers = false;
+  String? _consumptionTextError;
 
   @override
   void initState() {
@@ -53,6 +54,54 @@ final class _MyVehicleScreenState() extends State<MyVehicleScreen> {
       _consumptionController.text = cons.toStringAsFixed(1);
       _syncedControllers = true;
     }
+  }
+
+  double _parseConsumption(String raw) =>
+      double.tryParse(raw.trim().replaceAll(',', '.')) ?? -1.0;
+
+  bool _isValidConsumption(double value) => value > 0.0 && value <= 50.0;
+
+  void _onConsumptionChanged(String raw, FuelType draftFuel) {
+    final parsed = _parseConsumption(raw);
+    final isValid = _isValidConsumption(parsed);
+    final nextError = isValid ? null : 'Введите число от 0.1 до 50.0';
+    if (_consumptionTextError != nextError) {
+      setState(() => _consumptionTextError = nextError);
+    }
+    if (isValid) {
+      context.read<VehicleCubit>().selectDraft(
+        draftFuel,
+        parsed,
+        _nameController.text,
+      );
+    }
+  }
+
+  void _onSliderConsumptionChanged(double value, FuelType draftFuel) {
+    if (_consumptionTextError != null) {
+      setState(() => _consumptionTextError = null);
+    }
+    context.read<VehicleCubit>().selectDraft(
+      draftFuel,
+      value,
+      _nameController.text,
+    );
+  }
+
+  void _onSavePressed(FuelType draftFuel) {
+    final parsed = _parseConsumption(_consumptionController.text);
+    final isValid = _isValidConsumption(parsed);
+    if (!isValid && _consumptionTextError == null) {
+      setState(() => _consumptionTextError = 'Введите число от 0.1 до 50.0');
+    }
+    final effectiveConsumption = isValid ? parsed : -1.0;
+    unawaited(
+      context.read<VehicleCubit>().saveVehicle(
+        _nameController.text,
+        draftFuel,
+        effectiveConsumption,
+      ),
+    );
   }
 
   @override
@@ -93,6 +142,12 @@ final class _MyVehicleScreenState() extends State<MyVehicleScreen> {
                 isSaving: state.isSaving,
                 nameController: _nameController,
                 consumptionController: _consumptionController,
+                consumptionError: _consumptionTextError,
+                onConsumptionChanged: (raw) =>
+                    _onConsumptionChanged(raw, state.draftFuel),
+                onSliderConsumptionChanged: (v) =>
+                    _onSliderConsumptionChanged(v, state.draftFuel),
+                onSavePressed: () => _onSavePressed(state.draftFuel),
               ),
               VehicleUnconfigured() => _VehicleFormBody(
                 isConfigured: false,
@@ -103,6 +158,12 @@ final class _MyVehicleScreenState() extends State<MyVehicleScreen> {
                 isSaving: state.isSaving,
                 nameController: _nameController,
                 consumptionController: _consumptionController,
+                consumptionError: _consumptionTextError,
+                onConsumptionChanged: (raw) =>
+                    _onConsumptionChanged(raw, state.draftFuel),
+                onSliderConsumptionChanged: (v) =>
+                    _onSliderConsumptionChanged(v, state.draftFuel),
+                onSavePressed: () => _onSavePressed(state.draftFuel),
               ),
             },
           );
@@ -119,6 +180,10 @@ final class const _VehicleFormBody({
   required final bool isSaving,
   required final TextEditingController nameController,
   required final TextEditingController consumptionController,
+  required final String? consumptionError,
+  required final ValueChanged<String> onConsumptionChanged,
+  required final ValueChanged<double> onSliderConsumptionChanged,
+  required final VoidCallback onSavePressed,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
@@ -168,20 +233,16 @@ final class const _VehicleFormBody({
           activeColor: EcoColors.inkPrimary,
           onChanged: (v) {
             consumptionController.text = v.toStringAsFixed(1);
-            cubit.selectDraft(draftFuel, v, nameController.text);
+            onSliderConsumptionChanged(v);
           },
         ),
         TextField(
           controller: consumptionController,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          onChanged: (raw) {
-            final parsed = double.tryParse(raw.replaceAll(',', '.'));
-            if (parsed != null && parsed > 0 && parsed <= 50.0) {
-              cubit.selectDraft(draftFuel, parsed, nameController.text);
-            }
-          },
-          decoration: const InputDecoration(
+          onChanged: onConsumptionChanged,
+          decoration: InputDecoration(
             labelText: 'Точный расход (л или кВт·ч / 100 км)',
+            errorText: consumptionError,
           ),
         ),
         const SizedBox(height: 16),
@@ -203,15 +264,7 @@ final class const _VehicleFormBody({
         ),
         const SizedBox(height: 20),
         ElevatedButton(
-          onPressed: isSaving
-              ? null
-              : () => unawaited(
-                  cubit.saveVehicle(
-                    nameController.text,
-                    draftFuel,
-                    draftConsumption,
-                  ),
-                ),
+          onPressed: isSaving ? null : onSavePressed,
           child: const Text('Сохранить автомобиль'),
         ),
         if (isConfigured) ...[

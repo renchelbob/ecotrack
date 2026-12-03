@@ -984,6 +984,7 @@ final class GpsForegroundService({
     bool syncStepsOnStop = true,
     required bool emitState,
   }) async {
+    final wasTracking = _isTracking;
     _isTracking = false;
     _batchAgeTimer?.cancel();
     _batchAgeTimer = null;
@@ -991,10 +992,10 @@ final class GpsForegroundService({
     _unregisterLifecycleObserver();
     await _positionSub?.cancel();
     _positionSub = null;
-    if (flushPending) {
+    if (flushPending && _database.isInitialized) {
       await flushPendingAllDates();
     }
-    if (syncStepsOnStop && stepBridge != null) {
+    if (wasTracking && syncStepsOnStop && stepBridge != null) {
       unawaited(stepBridge?.syncFromLocalProfile());
     }
 
@@ -1049,7 +1050,11 @@ final class GpsForegroundService({
 
   Future<void> dispose() async {
     _disposed = true;
-    await stopTracking();
+    await _stopTrackingInternal(
+      flushPending: false,
+      syncStepsOnStop: false,
+      emitState: true,
+    );
     if (!_positionController.isClosed) {
       await _positionController.close();
     }

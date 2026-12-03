@@ -614,7 +614,13 @@ final class const _Co2CardExpanded({required final TodayCardMetrics metrics})
       ),
       const SizedBox(height: 12),
       OutlinedButton(
-        onPressed: () => context.go('/map?mode=routes&date=today'),
+        onPressed: () {
+          final now = DateTime.now();
+          final y = now.year.toString().padLeft(4, '0');
+          final m = now.month.toString().padLeft(2, '0');
+          final d = now.day.toString().padLeft(2, '0');
+          context.go('/map?mode=routes&date=$y-$m-$d');
+        },
         child: const Text('Уточнить транспорт на карте →'),
       ),
     ],

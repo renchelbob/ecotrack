@@ -141,6 +141,12 @@ final class SyncStatusCubit(
     }
   }
 
+  void reset() {
+    if (!isClosed) {
+      emit(const SyncStatusState());
+    }
+  }
+
   @override
   Future<void> close() async {
     await _pendingSub?.cancel();

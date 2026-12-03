@@ -112,10 +112,6 @@ final class AuthRepositoryImpl(
             ),
           );
         }
-        if (error.clientAction == ClientErrorAction.forceLogout) {
-          await _clearLocalSession();
-          return const Ok(null);
-        }
         return Err(error);
     }
   }
@@ -138,10 +134,20 @@ final class AuthRepositoryImpl(
         return Err(error);
     }
 
+    final deviceId = pkcePayload.deviceId;
+    final state = pkcePayload.state;
+    if (provider == .vk &&
+        (deviceId == null ||
+            deviceId.isEmpty ||
+            state == null ||
+            state.isEmpty)) {
+      return Err(AppError.fromCode('OAUTH_PKCE_VERIFICATION_FAILED'));
+    }
+
     final fingerprint = await _tokenStore.getOrCreateDeviceFingerprint();
     final exchangeRes = await _dioClient.post<AuthSession>(
       '/api/v1/auth/oauth/exchange',
-      data: {
+      data: <String, Object?>{
         'provider': provider.wireName,
         'authorization_code': pkcePayload.authorizationCode,
         'code_verifier': pkcePayload.codeVerifier,
@@ -149,6 +155,8 @@ final class AuthRepositoryImpl(
         'device_fingerprint': fingerprint,
         'policy_version': _policyVersion,
         'consent_scope': consentScope.toJson(),
+        if (deviceId != null && deviceId.isNotEmpty) 'device_id': deviceId,
+        if (state != null && state.isNotEmpty) 'state': state,
       },
       parser: (data) => _parseOrThrow(
         data,

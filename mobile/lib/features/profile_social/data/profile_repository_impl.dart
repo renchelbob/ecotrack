@@ -415,7 +415,8 @@ final class ProfileRepositoryImpl(
       return Ok(value);
     }
 
-    if (!wasPausedForGate) {
+    if (!wasPausedForGate &&
+        result.errorOrNull?.clientAction != ClientErrorAction.forceLogout) {
       _outbox
         ..resumeQueue(autoFlush: false)
         ..startWorker();

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:ecotrack_mobile/core/database/outbox_dispatcher.dart';
@@ -10,16 +9,23 @@ import 'package:ecotrack_mobile/core/error/app_error.dart';
 import 'package:ecotrack_mobile/core/error/result.dart';
 import 'package:ecotrack_mobile/core/network/dio_client.dart';
 import 'package:ecotrack_mobile/core/network/token_store.dart';
+import 'package:ecotrack_mobile/core/push/push_provider.dart';
 import 'package:ecotrack_mobile/core/sensors/gps_foreground_service.dart';
 import 'package:ecotrack_mobile/core/sensors/step_sensor_bridge.dart';
+import 'package:ecotrack_mobile/features/auth_fz152/data/auth_repository_impl.dart';
+import 'package:ecotrack_mobile/features/auth_fz152/data/oauth_pkce_client.dart';
+import 'package:ecotrack_mobile/features/auth_fz152/domain/auth_models.dart';
+import 'package:ecotrack_mobile/features/auth_fz152/presentation/auth_bloc.dart';
 import 'package:ecotrack_mobile/features/map_activity/domain/map_models.dart';
 import 'package:ecotrack_mobile/features/map_activity/presentation/map_activity_bloc.dart';
 import 'package:ecotrack_mobile/features/profile_social/data/friends_sqlite_dao.dart';
 import 'package:ecotrack_mobile/features/profile_social/domain/profile_models.dart';
+import 'package:ecotrack_mobile/features/profile_social/presentation/friends_cubit.dart';
 import 'package:ecotrack_mobile/features/shop/domain/shop_models.dart';
 import 'package:ecotrack_mobile/features/shop/presentation/shop_bloc.dart';
 import 'package:ecotrack_mobile/features/stats/data/stats_sqlite_dao.dart';
 import 'package:ecotrack_mobile/features/stats/domain/stats_models.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -73,6 +79,7 @@ final class _FakeProfileRepo() implements ProfileRepository {
       StreamController<UserProfile>.broadcast();
 
   UserProfile profile = _testUserProfile();
+  int clearDataCalls = 0;
 
   @override
   Stream<UserProfile> watchUserProfile() => _profileCtrl.stream;
@@ -143,7 +150,7 @@ final class _FakeProfileRepo() implements ProfileRepository {
 
   @override
   Future<void> clearAllLocalUserData() async {
-    return;
+    clearDataCalls += 1;
   }
 
   Future<void> close() => _profileCtrl.close();
@@ -158,6 +165,8 @@ final class _FakeMapRepo() implements MapActivityRepository {
 
   Map<String, Result<DailyActivityDetail, AppError>> detailsByDate =
       <String, Result<DailyActivityDetail, AppError>>{};
+  Future<Result<DailyActivityDetail, AppError>> Function(String activityDate)?
+  detailOverride;
 
   @override
   Stream<DailyActivitySummary> watchDailySummary(String activityDate) =>
@@ -177,9 +186,13 @@ final class _FakeMapRepo() implements MapActivityRepository {
   @override
   Future<Result<DailyActivityDetail, AppError>> getDailyActivityDetail(
     String activityDate,
-  ) async =>
-      detailsByDate[activityDate] ??
-      Err(AppError.fromCode('INTERNAL_SERVER_ERROR'));
+  ) async {
+    if (detailOverride case final handler?) {
+      return await handler(activityDate);
+    }
+    return detailsByDate[activityDate] ??
+        Err(AppError.fromCode('INTERNAL_SERVER_ERROR'));
+  }
 
   @override
   Future<Result<DailyActivityDetail, AppError>> saveRouteAllocations({
@@ -261,6 +274,10 @@ final class _FakeShopRepo() implements ShopRepository {
     categories: <String>['Все'],
     items: <ShopCatalogItem>[],
   );
+  Future<Result<ShopOrderDetail, AppError>> Function(
+    List<({String shopItemId, int quantity})> items,
+  )?
+  createOrderOverride;
 
   @override
   Future<Result<ShopCatalogResponse, AppError>> getCatalog({
@@ -272,7 +289,12 @@ final class _FakeShopRepo() implements ShopRepository {
   @override
   Future<Result<ShopOrderDetail, AppError>> createOrder(
     List<({String shopItemId, int quantity})> items,
-  ) async => Err(AppError.fromCode('VALIDATION_ERROR'));
+  ) async {
+    if (createOrderOverride case final handler?) {
+      return await handler(items);
+    }
+    return Err(AppError.fromCode('VALIDATION_ERROR'));
+  }
 
   @override
   Future<Result<ShopOrderListResponse, AppError>> getMyOrders({
@@ -298,6 +320,80 @@ final class _FakeShopRepo() implements ShopRepository {
   @override
   Future<Result<UserProfile, AppError>> activateStreakFreeze() async =>
       Ok(_testUserProfile());
+}
+
+final class _FakePushProvider() implements PushProvider {
+  @override
+  Future<void> dispose() async {
+    return;
+  }
+
+  @override
+  Future<String?> getDevicePushToken() async => null;
+
+  @override
+  Future<void> initialize() async {
+    return;
+  }
+
+  @override
+  Stream<PushMessagePayload> get onForegroundMessage =>
+      const Stream<PushMessagePayload>.empty();
+
+  @override
+  Stream<String> get onNotificationTapDeepLink => const Stream<String>.empty();
+
+  @override
+  Stream<String> get onTokenRefresh => const Stream<String>.empty();
+
+  @override
+  Future<void> registerCurrentToken({
+    required String deviceId,
+    String platform = 'fcm_android',
+  }) async {
+    return;
+  }
+
+  @override
+  Future<void> unregisterCurrentToken() async {
+    return;
+  }
+}
+
+final class _FakeFriendsRepo() implements FriendsRepository {
+  FriendsOverviewResponse overview = const FriendsOverviewResponse(
+    myFriendCode: 'ECO-SELF-9999',
+    friends: <FriendProfileSummary>[],
+    incomingRequests: <FriendProfileSummary>[],
+    outgoingRequests: <FriendProfileSummary>[],
+  );
+  bool failRemoveFriend = false;
+
+  @override
+  Future<Result<FriendsOverviewResponse, AppError>>
+  getFriendsOverview() async => Ok(overview);
+
+  @override
+  Future<Result<FriendshipRecord, AppError>> sendFriendRequest(
+    String friendCode,
+  ) async => Err(AppError.fromCode('FRIEND_CODE_NOT_FOUND'));
+
+  @override
+  Future<Result<FriendshipRecord, AppError>> respondToRequest(
+    String friendshipId,
+    String action,
+  ) async => Err(AppError.fromCode('VALIDATION_ERROR'));
+
+  @override
+  Future<Result<void, AppError>> removeFriend(String friendUserId) async =>
+      failRemoveFriend
+      ? Err(AppError.fromCode('VALIDATION_ERROR'))
+      : const Ok(null);
+
+  @override
+  Future<Result<WakeupNudgeResponse, AppError>> sendWakeupNudge(
+    String friendUserId,
+  ) async => Err(AppError.fromCode('VALIDATION_ERROR'));
 }
 
 void main() {
@@ -435,6 +531,7 @@ void main() {
     test('does not coalesce upsert behind a newer pending delete for the same date', () async {
       await openMemoryDb();
       final outbox = OutboxDispatcher();
+      addTearDown(outbox.dispose);
 
       await outbox.enqueue(
         operationType: 'upsert_segment_allocation',
@@ -500,6 +597,7 @@ void main() {
     test('saveLeaderboard avoids empty friend_code and null last_nudge_date and preserves friends', () async {
       final db = await openMemoryDb();
       final outbox = OutboxDispatcher();
+      addTearDown(outbox.dispose);
       final statsDao = StatsSqliteDao(SqliteDatabase.instance);
       final friendsDao = FriendsSqliteDao(SqliteDatabase.instance, outbox);
 
@@ -632,18 +730,73 @@ void main() {
       SharedPreferences.setMockInitialValues(<String, Object>{
         'ecotrack_pedometer_prev_boot_counter': 4321,
       });
-      await openMemoryDb();
+      final db = await openMemoryDb();
+      await db.insert('local_user_profile', <String, Object?>{
+        'user_id': 'u-self',
+        'auth_provider': 'yandex',
+        'display_name': 'Self',
+        'friend_code': 'ECO-SELF-9999',
+        'updated_at_ms': 1000,
+      });
+      const stepCountChannel = EventChannel('step_count');
+      var listenCount = 0;
+      MockStreamHandlerEventSink? activeSink;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockStreamHandler(
+            stepCountChannel,
+            MockStreamHandler.inline(
+              onListen: (arguments, events) {
+                listenCount += 1;
+                activeSink = events;
+                if (listenCount >= 2) {
+                  events.success(4421);
+                }
+              },
+              onCancel: (_) => activeSink = null,
+            ),
+          );
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockStreamHandler(stepCountChannel, null),
+      );
+
       final bridge = StepSensorBridge();
+      addTearDown(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await bridge.dispose();
+      });
+
       final results = await Future.wait<int?>(<Future<int?>>[
         bridge.readPersistedBootCounter(),
         bridge.readPersistedBootCounter(),
       ]);
       expect(results, equals(<int?>[4321, 4321]));
 
-      await bridge.stopLivePedometer();
       bridge.startLivePedometer();
+      expect(listenCount, equals(1));
       await bridge.stopLivePedometer();
-      await bridge.dispose();
+
+      final initialCompleter = Completer<int>();
+      final stepCompleter = Completer<int>();
+      bridge.startLivePedometer(
+        onStepUpdate: (liveSteps) {
+          if (!initialCompleter.isCompleted) {
+            initialCompleter.complete(liveSteps);
+            activeSink?.success(4521);
+          } else if (liveSteps >= 100 && !stepCompleter.isCompleted) {
+            stepCompleter.complete(liveSteps);
+          }
+        },
+      );
+      expect(listenCount, equals(2));
+      await initialCompleter.future.timeout(const Duration(seconds: 2));
+      final updatedSteps = await stepCompleter.future.timeout(
+        const Duration(seconds: 2),
+      );
+      expect(updatedSteps, greaterThanOrEqualTo(100));
+      expect(bridge.authoritativeBootStepsOrNull, equals(4521));
+
+      await bridge.stopLivePedometer();
     });
   });
 
@@ -907,6 +1060,7 @@ void main() {
           return const OutboxSendSuccess(<String, Object?>{});
         },
       );
+      addTearDown(outbox.dispose);
 
       await db.insert(OutboxDispatcher.tableName, <String, Object?>{
         'idempotency_key': '01930000-0000-7000-8000-000000000001',
@@ -1023,6 +1177,7 @@ void main() {
             AppError.fromCode('REFRESH_TOKEN_EXPIRED_OR_REVOKED'),
           ),
         );
+        addTearDown(outbox.dispose);
 
         await outbox.enqueue(
           operationType: 'sync_daily_steps',
@@ -1050,18 +1205,381 @@ void main() {
       });
       await openMemoryDb();
       final bridge = StepSensorBridge();
+      final gps = GpsForegroundService(stepBridge: bridge);
+      addTearDown(bridge.dispose);
+      addTearDown(gps.dispose);
+
       await bridge.readPersistedBootCounter();
       bridge.resetSessionState();
       expect(bridge.latestLiveSteps, equals(0));
       expect(bridge.authoritativeBootStepsOrNull, isNull);
 
-      final gps = GpsForegroundService(stepBridge: bridge);
       await gps.resetSessionState();
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString('ecotrack_gps_seeded_boot_offsets_v1'), isNull);
-
-      await gps.dispose();
-      await bridge.dispose();
     });
   });
+
+  group('VK OAuth PKCE & AuthBloc restoreSession lifecycle', () {
+    test(
+      'VK PKCE requires state and device_id and sends both in /oauth/exchange',
+      () async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        const oauthChannel = MethodChannel('ru.vyatsu.ecotrack/oauth');
+        var scenario = 'missing_device_id';
+        Map<String, Object?>? capturedExchangeBody;
+
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(oauthChannel, (call) async {
+              final args = call.arguments as Map<Object?, Object?>?;
+              final expectedState = args?['expectedState'] as String?;
+              if (scenario == 'missing_device_id') {
+                return <String, String>{
+                  'code': 'vk-auth-code',
+                  'state': expectedState ?? '',
+                  'device_id': '',
+                };
+              }
+              return <String, String>{
+                'code': 'vk-auth-code',
+                'state': expectedState ?? '',
+                'device_id': 'vk-device-987',
+              };
+            });
+        addTearDown(
+          () => TestDefaultBinaryMessengerBinding
+              .instance
+              .defaultBinaryMessenger
+              .setMockMethodCallHandler(oauthChannel, null),
+        );
+
+        final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:8000'))
+          ..httpClientAdapter = _FakeAdapter((options) async {
+            if (options.path == '/api/v1/auth/oauth/exchange') {
+              capturedExchangeBody = (options.data as Map<Object?, Object?>)
+                  .cast<String, Object?>();
+              return _jsonResponseBody(200, <String, Object?>{
+                'access_token': 'vk-access',
+                'refresh_token': 'vk-refresh',
+                'token_type': 'Bearer',
+                'expires_in_seconds': 900,
+                'is_foreign_provider_lab_mode': false,
+                'user': _testUserProfile().toJson(),
+              });
+            }
+            return _jsonResponseBody(204, <String, Object?>{});
+          });
+
+        final tokenStore = InMemoryTokenStore();
+        final profileRepo = _FakeProfileRepo();
+        final push = _FakePushProvider();
+        addTearDown(profileRepo.close);
+
+        final repo = AuthRepositoryImpl(
+          DioClient(tokenStore: tokenStore, dio: dio),
+          tokenStore,
+          profileRepo,
+          OAuthPkceClient(
+            clientIdOverrides: const <AuthProviderType, String>{
+              AuthProviderType.vk: 'test-vk-app-id',
+            },
+          ),
+          push,
+        );
+        addTearDown(repo.dispose);
+
+        const consent = ConsentScopeObject(
+          personalData152fz: true,
+          healthStepsSensor: true,
+          backgroundGeolocation: false,
+        );
+
+        final badRes = await repo.signInWithOAuth(
+          provider: .vk,
+          consentScope: consent,
+        );
+        expect(badRes.isErr, isTrue);
+        expect(
+          badRes.errorOrNull?.code,
+          equals('OAUTH_PKCE_VERIFICATION_FAILED'),
+        );
+        expect(capturedExchangeBody, isNull);
+
+        scenario = 'ok';
+        final okRes = await repo.signInWithOAuth(
+          provider: .vk,
+          consentScope: consent,
+        );
+        expect(okRes.isOk, isTrue);
+        expect(capturedExchangeBody?['provider'], equals('vk'));
+        expect(capturedExchangeBody?['device_id'], equals('vk-device-987'));
+        expect(
+          capturedExchangeBody?['state'],
+          allOf(isA<String>(), isNotEmpty),
+        );
+      },
+    );
+
+    test('restoreSession preserves cleanup hook ordering via AuthBloc on forceLogout', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'ecotrack_onboarding_seen': true,
+      });
+      final tokenStore = InMemoryTokenStore();
+      await tokenStore.saveTokens(
+        accessToken: 'invalid-access',
+        refreshToken: 'valid-refresh',
+      );
+      final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:8000'))
+        ..httpClientAdapter = _FakeAdapter(
+          (_) async => _jsonResponseBody(401, <String, Object?>{
+            'error_code': 'AUTH_TOKEN_INVALID',
+          }),
+        );
+      final profileRepo = _FakeProfileRepo();
+      final push = _FakePushProvider();
+      addTearDown(profileRepo.close);
+
+      final authRepo = AuthRepositoryImpl(
+        DioClient(tokenStore: tokenStore, dio: dio),
+        tokenStore,
+        profileRepo,
+        OAuthPkceClient(),
+        push,
+      );
+      addTearDown(authRepo.dispose);
+
+      final events = <String>[];
+      final bloc = AuthBloc(
+        authRepo,
+        profileRepo,
+        onSessionCleared: () async {
+          events.add('onSessionCleared:${profileRepo.clearDataCalls}');
+        },
+      );
+      addTearDown(bloc.close);
+
+      bloc.add(const AuthSessionChecked());
+      await bloc.stream.firstWhere((s) => s is AuthUnauthenticated);
+
+      expect(events, equals(<String>['onSessionCleared:0']));
+      expect(profileRepo.clearDataCalls, equals(1));
+      expect(await tokenStore.getAccessToken(), isNull);
+    });
+
+    test('proxy 401 without error_code maps to 503 DATABASE_UNAVAILABLE without forceLogout', () async {
+      final tokenStore = InMemoryTokenStore();
+      await tokenStore.saveTokens(
+        accessToken: 'access-1',
+        refreshToken: 'refresh-1',
+      );
+      var forceLogoutCalls = 0;
+      final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:8000'))
+        ..httpClientAdapter = _FakeAdapter(
+          (_) async => _jsonResponseBody(401, <String, Object?>{
+            'message': 'Upstream gateway returned empty 401',
+          }),
+        );
+      final client = DioClient(
+        tokenStore: tokenStore,
+        dio: dio,
+        onForceLogout: () => forceLogoutCalls += 1,
+      );
+
+      final res = await client.get<Object?>(
+        '/api/v1/users/me',
+        parser: (d) => d,
+      );
+      expect(res.isErr, isTrue);
+      expect(res.errorOrNull?.code, equals('DATABASE_UNAVAILABLE'));
+      expect(
+        res.errorOrNull?.clientAction,
+        equals(ClientErrorAction.queueRetry),
+      );
+      expect(forceLogoutCalls, equals(0));
+      expect(await tokenStore.getAccessToken(), equals('access-1'));
+    });
+  });
+
+  group(
+    'Map date normalization & concurrency, Shop 404 & Friends inline error',
+    () {
+      test('normalizeActivityDate resolves today and concurrent MapDateSelected ignores stale response', () async {
+        final today = DateTime.now();
+        final expectedToday =
+            '${today.year.toString().padLeft(4, '0')}-'
+            '${today.month.toString().padLeft(2, '0')}-'
+            '${today.day.toString().padLeft(2, '0')}';
+        expect(
+          MapActivityBloc.normalizeActivityDate('today'),
+          equals(expectedToday),
+        );
+        expect(
+          MapActivityBloc.normalizeActivityDate('2026-11-30'),
+          equals('2026-11-30'),
+        );
+
+        final mapRepo = _FakeMapRepo();
+        final profileRepo = _FakeProfileRepo();
+        addTearDown(() async {
+          await mapRepo.close();
+          await profileRepo.close();
+        });
+
+        const dateInitial = '2026-11-28';
+        const dateSlow = '2026-11-29';
+        const dateFast = '2026-11-30';
+        final slowCompleter =
+            Completer<Result<DailyActivityDetail, AppError>>();
+
+        mapRepo.detailOverride = (date) async {
+          if (date == dateSlow) {
+            return await slowCompleter.future;
+          }
+          return Ok(
+            DailyActivityDetail(
+              summary: DailyActivitySummary.emptyForDate(date),
+              isEditable: true,
+              totalGpsWalkingDistanceM: 0,
+              trackPoints: const <GpsTrackPointClassified>[],
+              allocations: const <RouteSegmentAllocationItem>[],
+              co2DeltaAppliedGrams: 0,
+            ),
+          );
+        };
+
+        final bloc = MapActivityBloc(mapRepo, profileRepo);
+        addTearDown(bloc.close);
+
+        bloc.add(const MapStarted(initialDateIso: dateInitial));
+        await bloc.stream.firstWhere((s) => s is MapActivityReady);
+
+        bloc
+          ..add(const MapDateSelected(dateSlow))
+          ..add(const MapDateSelected(dateFast));
+
+        final readyFast = await bloc.stream.firstWhere(
+          (s) =>
+              s is MapActivityReady &&
+              s.routeView.selectedDateIso == dateFast &&
+              !s.routeView.isLoading,
+        ) as MapActivityReady;
+        expect(
+          readyFast.routeView.detail?.summary.activityDate,
+          equals(dateFast),
+        );
+
+        slowCompleter.complete(
+          Ok(
+            DailyActivityDetail(
+              summary: DailyActivitySummary.emptyForDate(dateSlow),
+              isEditable: true,
+              totalGpsWalkingDistanceM: 0,
+              trackPoints: const <GpsTrackPointClassified>[],
+              allocations: const <RouteSegmentAllocationItem>[],
+              co2DeltaAppliedGrams: 0,
+            ),
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        final latest = bloc.state as MapActivityReady;
+        expect(latest.routeView.selectedDateIso, equals(dateFast));
+        expect(latest.routeView.detail?.summary.activityDate, equals(dateFast));
+      });
+
+      test('ShopBloc reconciles cart when checkout fails with 404 SHOP_ITEM_NOT_FOUND', () async {
+        final shopRepo = _FakeShopRepo();
+        final profileRepo = _FakeProfileRepo();
+        addTearDown(profileRepo.close);
+
+        const missingItem = ShopCatalogItem(
+          id: 'item-missing',
+          sku: 'MISS-1',
+          itemType: .partnerCoupon,
+          title: 'Снятый товар',
+          subtitle: 'Тест',
+          description: 'Тест',
+          pricePoints: 50,
+          stockQuantity: 3,
+          maxPerUserPerDay: 2,
+          imageAssetKey: 'coffee',
+        );
+        const activeItem = ShopCatalogItem(
+          id: 'item-active',
+          sku: 'ACT-1',
+          itemType: .partnerQr,
+          title: 'Активный товар',
+          subtitle: 'Тест',
+          description: 'Тест',
+          pricePoints: 80,
+          stockQuantity: 5,
+          maxPerUserPerDay: 2,
+          imageAssetKey: 'bottle',
+        );
+        shopRepo
+          ..catalog = const ShopCatalogResponse(
+            fictionalShopBannerRu: ShopCatalogResponse.defaultBannerRu,
+            categories: <String>['Все'],
+            items: <ShopCatalogItem>[missingItem, activeItem],
+          )
+          ..createOrderOverride = (_) async {
+            shopRepo.catalog = const ShopCatalogResponse(
+              fictionalShopBannerRu: ShopCatalogResponse.defaultBannerRu,
+              categories: <String>['Все'],
+              items: <ShopCatalogItem>[activeItem],
+            );
+            return Err(AppError.fromCode('SHOP_ITEM_NOT_FOUND'));
+          };
+
+        final bloc = ShopBloc(shopRepo, profileRepo);
+        addTearDown(bloc.close);
+
+        bloc.add(const ShopCatalogRequested());
+        await bloc.stream.firstWhere((s) => s is ShopLoaded);
+
+        bloc
+          ..add(const ShopItemAddedToCart(missingItem))
+          ..add(const ShopItemAddedToCart(activeItem));
+        await bloc.stream.firstWhere(
+          (s) => s is ShopLoaded && s.cart.length == 2,
+        );
+
+        bloc.add(const ShopCheckoutSubmitted());
+        final reconciled = await bloc.stream.firstWhere(
+          (s) =>
+              s is ShopLoaded &&
+              !s.isCheckingOut &&
+              s.bannerError?.code == 'SHOP_ITEM_NOT_FOUND',
+        ) as ShopLoaded;
+
+        expect(reconciled.cart.length, equals(1));
+        expect(reconciled.cart.single.item.id, equals('item-active'));
+        expect(reconciled.catalog.items.length, equals(1));
+      });
+
+      test('FriendsCubit.clearBanner preserves inlineErrorText while clearing activeError', () async {
+        final repo = _FakeFriendsRepo()..failRemoveFriend = true;
+        final cubit = FriendsCubit(repo);
+        addTearDown(cubit.close);
+
+        await cubit.load();
+        await cubit.sendRequest('bad-code');
+        final withInline = cubit.state as FriendsLoaded;
+        expect(withInline.inlineErrorText, isNotNull);
+
+        await cubit.removeFriend('u-missing');
+        final withBoth = cubit.state as FriendsLoaded;
+        expect(withBoth.activeError, isNotNull);
+        expect(withBoth.inlineErrorText, isNotNull);
+
+        cubit.clearBanner();
+        final afterBannerClear = cubit.state as FriendsLoaded;
+        expect(afterBannerClear.activeError, isNull);
+        expect(afterBannerClear.inlineErrorText, isNotNull);
+
+        cubit.clearError(clearInline: true);
+        final afterInlineClear = cubit.state as FriendsLoaded;
+        expect(afterInlineClear.inlineErrorText, isNull);
+      });
+    },
+  );
 }

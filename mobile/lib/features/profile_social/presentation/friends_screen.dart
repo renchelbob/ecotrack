@@ -89,10 +89,10 @@ final class _FriendsScreenState() extends State<FriendsScreen> {
           )) {
             if (activeError != null) {
               EcoErrorBannerPresenter.show(context, activeError);
-              context.read<FriendsCubit>().clearError();
+              context.read<FriendsCubit>().clearBanner();
             } else if (feedbackMessage != null) {
               EcoTopBannerOverlay.instance.showMessage(feedbackMessage);
-              context.read<FriendsCubit>().clearError();
+              context.read<FriendsCubit>().clearBanner();
             }
           }
         },

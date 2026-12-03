@@ -205,6 +205,22 @@ final class MapActivityBloc(
   StreamSubscription<bool>? _gpsStateSub;
   ({double minLat, double minLon, double maxLat, double maxLon, int zoom})?
   _lastBbox;
+  int _dateSelectionSeq = 0;
+
+  static final RegExp _isoDateRegex = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+
+  static String normalizeActivityDate(String? raw) {
+    if (raw == null || raw.isEmpty || raw == 'today') {
+      return _todayIso();
+    }
+    if (raw == 'yesterday') {
+      return _formatLocalDate(DateTime.now().subtract(const Duration(days: 1)));
+    }
+    if (_isoDateRegex.hasMatch(raw)) {
+      return raw;
+    }
+    return _todayIso();
+  }
 
   CacheStore? get tileCacheStore => switch (_mapRepo) {
     final TileCacheStoreProvider provider => provider.tileCacheStore,
@@ -215,13 +231,20 @@ final class MapActivityBloc(
     MapStarted event,
     Emitter<MapActivityState> emit,
   ) async {
-    final targetDate = event.initialDateIso ?? _todayIso();
+    final seq = ++_dateSelectionSeq;
+    final targetDate = normalizeActivityDate(event.initialDateIso);
     await _subscribeAuxiliaryStreams(targetDate);
+    if (isClosed || seq != _dateSelectionSeq) {
+      return;
+    }
 
     final profileRes = await _profileRepo.getProfile();
     final presetsRes = await _profileRepo.listTransportPresets();
     final detailRes = await _mapRepo.getDailyActivityDetail(targetDate);
     final pos = await _mapRepo.getLastKnownOrCurrentPosition();
+    if (isClosed || seq != _dateSelectionSeq) {
+      return;
+    }
 
     final profile = profileRes.valueOrNull;
     final presets = presetsRes.valueOrNull ?? const <TransportPresetItem>[];
@@ -245,6 +268,9 @@ final class MapActivityBloc(
       maxLon: initialBbox.maxLon,
       zoom: initialBbox.zoom,
     );
+    if (isClosed || seq != _dateSelectionSeq) {
+      return;
+    }
 
     emit(
       MapActivityReady(
@@ -314,21 +340,29 @@ final class MapActivityBloc(
     Emitter<MapActivityState> emit,
   ) async {
     if (state case final MapActivityReady ready) {
+      final seq = ++_dateSelectionSeq;
+      final targetDate = normalizeActivityDate(event.activityDate);
       await _summarySub?.cancel();
+      if (isClosed || seq != _dateSelectionSeq) {
+        return;
+      }
       _summarySub = _mapRepo
-          .watchDailySummary(event.activityDate)
+          .watchDailySummary(targetDate)
           .listen((s) => add(_MapSummaryObserved(s)));
       emit(
         ready.copyWith(
           routeView: ready.routeView.copyWith(
-            selectedDateIso: event.activityDate,
+            selectedDateIso: targetDate,
             clearDetail: true,
             isLoading: true,
           ),
           clearFeedback: true,
         ),
       );
-      final res = await _mapRepo.getDailyActivityDetail(event.activityDate);
+      final res = await _mapRepo.getDailyActivityDetail(targetDate);
+      if (isClosed || seq != _dateSelectionSeq) {
+        return;
+      }
       if (state case final MapActivityReady current) {
         emit(
           current.copyWith(
@@ -849,13 +883,14 @@ final class MapActivityBloc(
     );
   }
 
-  static String _todayIso() {
-    final now = DateTime.now();
-    final y = now.year.toString().padLeft(4, '0');
-    final m = now.month.toString().padLeft(2, '0');
-    final d = now.day.toString().padLeft(2, '0');
+  static String _formatLocalDate(DateTime dt) {
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
     return '$y-$m-$d';
   }
+
+  static String _todayIso() => _formatLocalDate(DateTime.now());
 
   @override
   Future<void> close() async {

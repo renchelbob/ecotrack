@@ -36,6 +36,15 @@ final class TokenRefreshInterceptor({
     }
 
     final errorCode = _extractErrorCode(err.response?.data);
+    if (errorCode == null) {
+      handler.next(
+        _buildSyntheticUnavailableException(
+          err.requestOptions,
+          err.response?.requestOptions ?? err.requestOptions,
+        ),
+      );
+      return;
+    }
     if (errorCode != 'AUTH_TOKEN_EXPIRED') {
       handler.next(await _forceLogoutAndTag(err));
       return;
@@ -75,16 +84,9 @@ final class TokenRefreshInterceptor({
       final tokens = _parseSessionTokens(refreshResponse.data);
       if (tokens == null) {
         handler.next(
-          DioException(
-            requestOptions: err.requestOptions,
-            type: .badResponse,
-            response: Response<Object?>(
-              requestOptions: refreshResponse.requestOptions,
-              statusCode: 503,
-              data: const <String, Object?>{
-                'error_code': 'DATABASE_UNAVAILABLE',
-              },
-            ),
+          _buildSyntheticUnavailableException(
+            err.requestOptions,
+            refreshResponse.requestOptions,
           ),
         );
         return;
@@ -109,6 +111,16 @@ final class TokenRefreshInterceptor({
         );
         return;
       }
+      if (refreshErr.response?.statusCode == 401 &&
+          _extractErrorCode(refreshErr.response?.data) == null) {
+        handler.next(
+          _buildSyntheticUnavailableException(
+            err.requestOptions,
+            refreshErr.response?.requestOptions ?? err.requestOptions,
+          ),
+        );
+        return;
+      }
       handler.next(
         DioException(
           requestOptions: err.requestOptions,
@@ -121,6 +133,19 @@ final class TokenRefreshInterceptor({
       );
     }
   }
+
+  static DioException _buildSyntheticUnavailableException(
+    RequestOptions originalOptions,
+    RequestOptions responseOptions,
+  ) => DioException(
+    requestOptions: originalOptions,
+    type: .badResponse,
+    response: Response<Object?>(
+      requestOptions: responseOptions,
+      statusCode: 503,
+      data: const <String, Object?>{'error_code': 'DATABASE_UNAVAILABLE'},
+    ),
+  );
 
   Future<void> _retryOriginalRequest({
     required DioException err,
