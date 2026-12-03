@@ -93,54 +93,61 @@ void main() {
     Glados3(
       any.intInRange(0, 100001),
       any.intInRange(40, 121),
-      any.intInRange(0, 500001),
-    ).test('Hybrid CO2 matches independent BigInt ROUND_HALF_UP oracle', (
-      steps,
-      strideCm,
-      allocDistCm,
-    ) {
-      final stepDistCm = steps * strideCm;
-      final stepDistM = Co2Math.computeStepDistanceM(steps, strideCm);
-      expect(stepDistM, equals(stepDistCm / 100.0));
+      any.intInRange(0, 15000001),
+    ).test(
+      'Hybrid CO2 matches independent BigInt ROUND_HALF_UP oracle across transport rates and over-allocation',
+      (steps, strideCm, allocDistCm) {
+        final stepDistCm = steps * strideCm;
+        final stepDistM = Co2Math.computeStepDistanceM(steps, strideCm);
+        expect(stepDistM, equals(stepDistCm / 100.0));
 
-      final allocDistM = allocDistCm / 100.0;
-      final clampedAllocCm = math.min(allocDistCm, stepDistCm);
-      final clampedAllocDistM = math.min(allocDistM, stepDistM);
-      final unallocatedCm = math.max(0, stepDistCm - allocDistCm);
-      final unallocatedDistM = Co2Math.roundHalfUpDecimals(
-        math.max(0.0, stepDistM - clampedAllocDistM),
-        2,
-      );
-      expect(unallocatedDistM, equals(unallocatedCm / 100.0));
+        final allocDistM = allocDistCm / 100.0;
+        final clampedAllocCm = math.min(allocDistCm, stepDistCm);
+        final clampedAllocDistM = math.min(allocDistM, stepDistM);
+        final unallocatedCm = math.max(0, stepDistCm - allocDistCm);
+        final unallocatedDistM = Co2Math.roundHalfUpDecimals(
+          math.max(0.0, stepDistM - clampedAllocDistM),
+          2,
+        );
+        expect(unallocatedDistM, equals(unallocatedCm / 100.0));
 
-      final allocCo2 = Co2Math.computeSegmentCo2Grams(
-        clampedAllocDistM,
-        0.19200,
-      );
-      final autoCo2 = Co2Math.computeAutoDefaultCo2Grams(unallocatedDistM);
-      final totalCo2 = allocCo2 + autoCo2;
+        const rates = <(double rate, int rateNumerator)>[
+          (0.19200, 192),
+          (0.08200, 82),
+          (0.02800, 28),
+          (0.05800, 58),
+          (0.24656, 24656),
+        ];
+        final picked = rates[(steps + strideCm) % rates.length];
+        final rateDenom = picked.$2 > 1000 ? 10000000 : 100000;
 
-      // Independent integer/BigInt ROUND_HALF_UP oracle matching specs/02:
-      // segment rate = 0.192 g/m = 192 / 1000 g/m -> / 100_000 per cm
-      // auto rate    = 0.04592 g/m = 4592 / 100_000 g/m -> / 10_000_000 per cm
-      final oracleAllocCo2 = roundHalfUpRational(
-        BigInt.from(clampedAllocCm) * BigInt.from(192),
-        BigInt.from(100000),
-      );
-      final oracleAutoCo2 = roundHalfUpRational(
-        BigInt.from(unallocatedCm) * BigInt.from(4592),
-        BigInt.from(10000000),
-      );
+        final allocCo2 = Co2Math.computeSegmentCo2Grams(
+          clampedAllocDistM,
+          picked.$1,
+        );
+        final autoCo2 = Co2Math.computeAutoDefaultCo2Grams(unallocatedDistM);
+        final totalCo2 = allocCo2 + autoCo2;
 
-      expect(allocCo2, equals(oracleAllocCo2));
-      expect(autoCo2, equals(oracleAutoCo2));
-      expect(totalCo2, equals(oracleAllocCo2 + oracleAutoCo2));
-      expect(totalCo2, greaterThanOrEqualTo(0));
-      if (allocDistCm >= stepDistCm) {
-        expect(unallocatedDistM, equals(0.0));
-        expect(autoCo2, equals(0));
-      }
-    });
+        final oracleAllocCo2 = roundHalfUpRational(
+          BigInt.from(clampedAllocCm) * BigInt.from(picked.$2),
+          BigInt.from(rateDenom),
+        );
+        final oracleAutoCo2 = roundHalfUpRational(
+          BigInt.from(unallocatedCm) * BigInt.from(4592),
+          BigInt.from(10000000),
+        );
+
+        expect(allocCo2, equals(oracleAllocCo2));
+        expect(autoCo2, equals(oracleAutoCo2));
+        expect(totalCo2, equals(oracleAllocCo2 + oracleAutoCo2));
+        expect(totalCo2, greaterThanOrEqualTo(0));
+        if (allocDistCm >= stepDistCm) {
+          expect(unallocatedDistM, equals(0.0));
+          expect(autoCo2, equals(0));
+          expect(clampedAllocDistM, equals(stepDistM));
+        }
+      },
+    );
 
     Glados2(any.intInRange(0, 500000), any.intInRange(0, 500000)).test(
       'Reboot-safe step delta invariant',

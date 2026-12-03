@@ -7,7 +7,7 @@ abstract final class const EcoColors._() {
   static const Color surfaceSubtle = Color(0xFFECECEC);
   static const Color borderMuted = Color(0xFFB0B0B0);
   static const Color fillDisabled = Color(0xFFC4C4C4);
-  static const Color inkSecondary = Color(0xFF868686);
+  static const Color inkSecondary = Color(0xFF555555);
 
   static const Color eqForestBg = Color(0xFFE3F2E6);
   static const Color eqForestInk = Color(0xFF2E7D32);

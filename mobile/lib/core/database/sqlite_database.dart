@@ -217,6 +217,15 @@ final class SqliteDatabase._() {
       for (final table in _userDataTables) {
         await txn.delete(table);
       }
+      await txn.update(
+        'local_transport_catalog',
+        const <String, Object?>{
+          'co2_grams_per_km': 192.00,
+          'co2_grams_per_meter': 0.19200,
+        },
+        where: 'mode_code = ?',
+        whereArgs: const <Object?>['personal_car'],
+      );
     });
     await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE);');
     await db.execute('VACUUM;');

@@ -79,6 +79,7 @@ final class GpsForegroundService({
   bool _seededOffsetsLoaded = false;
   bool _disposed = false;
   int _lastBatchFlushMs = 0;
+  int _trackingGeneration = 0;
 
   SqliteDatabase get _database => db ?? SqliteDatabase.instance;
 
@@ -276,8 +277,9 @@ final class GpsForegroundService({
     if (_disposed) {
       return;
     }
+    final gen = ++_trackingGeneration;
     final hasPermission = await checkAndRequestPermission();
-    if (!hasPermission || _disposed) {
+    if (!hasPermission || _disposed || gen != _trackingGeneration) {
       return;
     }
 
@@ -292,6 +294,9 @@ final class GpsForegroundService({
         whereArgs: [todayIso],
         limit: 1,
       );
+      if (_disposed || gen != _trackingGeneration) {
+        return;
+      }
       if (summaryRows.isNotEmpty) {
         steps =
             (summaryRows.first['validated_steps'] as num?)?.toInt() ?? steps;
@@ -299,7 +304,7 @@ final class GpsForegroundService({
             (summaryRows.first['total_co2_saved_grams'] as num?)?.toInt() ?? 0;
       }
     }
-    if (_disposed) {
+    if (_disposed || gen != _trackingGeneration) {
       return;
     }
 
@@ -317,6 +322,9 @@ final class GpsForegroundService({
     ];
     try {
       final running = await FlutterForegroundTask.isRunningService;
+      if (_disposed || gen != _trackingGeneration) {
+        return;
+      }
       if (running) {
         await FlutterForegroundTask.updateService(
           notificationTitle: title,
@@ -338,7 +346,7 @@ final class GpsForegroundService({
       // Continue stream capture in unit test environments without platform channel.
     }
 
-    if (_disposed) {
+    if (_disposed || gen != _trackingGeneration) {
       return;
     }
     _batchAgeTimer?.cancel();
@@ -348,6 +356,9 @@ final class GpsForegroundService({
     );
 
     await _positionSub?.cancel();
+    if (_disposed || gen != _trackingGeneration) {
+      return;
+    }
     final settings = _locationSettingsForInterval(intervalSeconds);
     _positionSub = Geolocator.getPositionStream(locationSettings: settings)
         .listen(
@@ -984,6 +995,7 @@ final class GpsForegroundService({
     bool syncStepsOnStop = true,
     required bool emitState,
   }) async {
+    _trackingGeneration += 1;
     final wasTracking = _isTracking;
     _isTracking = false;
     _batchAgeTimer?.cancel();
@@ -997,6 +1009,13 @@ final class GpsForegroundService({
     }
     if (wasTracking && syncStepsOnStop && stepBridge != null) {
       unawaited(stepBridge?.syncFromLocalProfile());
+    }
+
+    if (!wasTracking && !_foregroundInitialized) {
+      if (emitState) {
+        _emitTrackingState(false);
+      }
+      return;
     }
 
     try {

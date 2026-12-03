@@ -69,7 +69,7 @@ final class VehicleCubit(final ProfileRepository _profileRepo)
   }
 
   void selectDraft(FuelType fuel, double consumption, [String? name]) {
-    final clamped = consumption.clamp(0.5, 50.0);
+    final clamped = consumption.clamp(0.1, 50.0);
     final factors = _safeFactors(fuel, clamped);
     switch (state) {
       case VehicleConfigured(:final vehicle, :final draftName, :final isSaving):

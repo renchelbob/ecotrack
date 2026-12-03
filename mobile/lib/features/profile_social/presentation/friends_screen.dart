@@ -80,100 +80,104 @@ final class _FriendsScreenState() extends State<FriendsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      BlocConsumer<FriendsCubit, FriendsState>(
-        listener: (context, state) {
-          if (state case FriendsLoaded(
-            :final activeError,
-            :final feedbackMessage,
-          )) {
-            if (activeError != null) {
-              EcoErrorBannerPresenter.show(context, activeError);
-              context.read<FriendsCubit>().clearBanner();
-            } else if (feedbackMessage != null) {
-              EcoTopBannerOverlay.instance.showMessage(feedbackMessage);
-              context.read<FriendsCubit>().clearBanner();
-            }
+  Widget build(BuildContext context) => EcoInlineErrorScope(
+    onInlineError: (_) {
+      return;
+    },
+    child: BlocConsumer<FriendsCubit, FriendsState>(
+      listener: (context, state) {
+        if (state case FriendsLoaded(
+          :final activeError,
+          :final feedbackMessage,
+        )) {
+          if (activeError != null) {
+            EcoErrorBannerPresenter.show(context, activeError);
+            context.read<FriendsCubit>().clearBanner();
+          } else if (feedbackMessage != null) {
+            EcoTopBannerOverlay.instance.showMessage(feedbackMessage);
+            context.read<FriendsCubit>().clearBanner();
           }
-        },
-        builder: (context, state) => Scaffold(
-          backgroundColor: EcoColors.surfacePrimary,
-          appBar: AppBar(title: const Text('Друзья')),
-          body: switch (state) {
-            FriendsLoading() => const Center(
-              child: CircularProgressIndicator(color: EcoColors.inkPrimary),
-            ),
-            FriendsFailure(:final error) => Center(
-              child: Padding(
-                padding: const .all(24),
-                child: Column(
-                  mainAxisSize: .min,
-                  children: [
-                    Text(error.uiMessageRu, textAlign: .center),
-                    const SizedBox(height: 14),
-                    ElevatedButton(
-                      onPressed: () =>
-                          unawaited(context.read<FriendsCubit>().load()),
-                      child: const Text('Повторить'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            FriendsLoaded() => RefreshIndicator(
-              color: EcoColors.inkPrimary,
-              onRefresh: context.read<FriendsCubit>().load,
-              child: ListView(
-                padding: const .all(16),
+        }
+      },
+      builder: (context, state) => Scaffold(
+        backgroundColor: EcoColors.surfacePrimary,
+        appBar: AppBar(title: const Text('Друзья')),
+        body: switch (state) {
+          FriendsLoading() => const Center(
+            child: CircularProgressIndicator(color: EcoColors.inkPrimary),
+          ),
+          FriendsFailure(:final error) => Center(
+            child: Padding(
+              padding: const .all(24),
+              child: Column(
+                mainAxisSize: .min,
                 children: [
-                  _AddFriendCard(
-                    overview: state.overview,
-                    controller: _codeController,
-                    isSending: state.isSendingRequest,
-                    inlineError: state.inlineErrorText,
-                    onShowQr: () =>
-                        unawaited(_showMyQrSheet(state.overview.myFriendCode)),
-                    onScanQr: () => unawaited(_openQrScanner()),
-                    onSubmitCode: () => unawaited(
-                      context.read<FriendsCubit>().sendRequest(
-                        _codeController.text,
-                      ),
-                    ),
-                  ),
+                  Text(error.uiMessageRu, textAlign: .center),
                   const SizedBox(height: 14),
-                  if (state.overview.incomingRequests.isNotEmpty) ...[
-                    const Text(
-                      'Входящие заявки',
-                      style: EcoTypography.titleMedium,
-                    ),
-                    const SizedBox(height: 8),
-                    for (final req in state.overview.incomingRequests) ...[
-                      _IncomingRequestCard(friend: req),
-                      const SizedBox(height: 8),
-                    ],
-                    const SizedBox(height: 10),
-                  ],
-                  const Text('Мои друзья', style: EcoTypography.titleMedium),
-                  const SizedBox(height: 8),
-                  if (state.overview.friends.isEmpty)
-                    const Text(
-                      'Пока нет добавленных друзей. Поделитесь своим кодом ECO-XXXX-XXXX.',
-                      style: EcoTypography.bodyMedium,
-                    )
-                  else
-                    for (final friend in state.overview.friends) ...[
-                      _AcceptedFriendCard(
-                        friend: friend,
-                        isNudging: state.nudgingUserIds.contains(friend.userId),
-                      ),
-                      const SizedBox(height: 10),
-                    ],
+                  ElevatedButton(
+                    onPressed: () =>
+                        unawaited(context.read<FriendsCubit>().load()),
+                    child: const Text('Повторить'),
+                  ),
                 ],
               ),
             ),
-          },
-        ),
-      );
+          ),
+          FriendsLoaded() => RefreshIndicator(
+            color: EcoColors.inkPrimary,
+            onRefresh: context.read<FriendsCubit>().load,
+            child: ListView(
+              padding: const .all(16),
+              children: [
+                _AddFriendCard(
+                  overview: state.overview,
+                  controller: _codeController,
+                  isSending: state.isSendingRequest,
+                  inlineError: state.inlineErrorText,
+                  onShowQr: () =>
+                      unawaited(_showMyQrSheet(state.overview.myFriendCode)),
+                  onScanQr: () => unawaited(_openQrScanner()),
+                  onSubmitCode: () => unawaited(
+                    context.read<FriendsCubit>().sendRequest(
+                      _codeController.text,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                if (state.overview.incomingRequests.isNotEmpty) ...[
+                  const Text(
+                    'Входящие заявки',
+                    style: EcoTypography.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  for (final req in state.overview.incomingRequests) ...[
+                    _IncomingRequestCard(friend: req),
+                    const SizedBox(height: 8),
+                  ],
+                  const SizedBox(height: 10),
+                ],
+                const Text('Мои друзья', style: EcoTypography.titleMedium),
+                const SizedBox(height: 8),
+                if (state.overview.friends.isEmpty)
+                  const Text(
+                    'Пока нет добавленных друзей. Поделитесь своим кодом ECO-XXXX-XXXX.',
+                    style: EcoTypography.bodyMedium,
+                  )
+                else
+                  for (final friend in state.overview.friends) ...[
+                    _AcceptedFriendCard(
+                      friend: friend,
+                      isNudging: state.nudgingUserIds.contains(friend.userId),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+              ],
+            ),
+          ),
+        },
+      ),
+    ),
+  );
 }
 
 final class const _AddFriendCard({
@@ -227,15 +231,13 @@ final class const _AddFriendCard({
           TextField(
             controller: controller,
             textCapitalization: .characters,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               labelText: 'Код друга ECO-XXXX-XXXX',
               hintText: 'ECO-AB12-CD34',
+              errorText: inlineError,
+              errorMaxLines: 2,
             ),
           ),
-          if (inlineError case final err?) ...[
-            const SizedBox(height: 6),
-            Text(err, style: EcoTypography.labelSmall),
-          ],
           const SizedBox(height: 10),
           ElevatedButton(
             onPressed: isSending ? null : onSubmitCode,
@@ -385,6 +387,7 @@ final class _QrScannerSheetState() extends State<_QrScannerSheet> {
                   ),
                 ),
                 IconButton(
+                  tooltip: 'Закрыть сканер',
                   onPressed: () => Navigator.of(context).pop(),
                   icon: const Icon(LucideIcons.x),
                 ),

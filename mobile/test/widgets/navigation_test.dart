@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:ecotrack_mobile/app.dart';
@@ -17,13 +16,18 @@ import 'package:ecotrack_mobile/core/theme/eco_theme.dart';
 import 'package:ecotrack_mobile/features/auth_fz152/domain/auth_models.dart';
 import 'package:ecotrack_mobile/features/auth_fz152/presentation/auth_bloc.dart';
 import 'package:ecotrack_mobile/features/auth_fz152/presentation/onboarding_screen.dart';
+import 'package:ecotrack_mobile/features/home_mascot/presentation/home_cubit.dart';
 import 'package:ecotrack_mobile/features/map_activity/domain/map_models.dart';
+import 'package:ecotrack_mobile/features/map_activity/presentation/screens/map_activity_screen.dart';
 import 'package:ecotrack_mobile/features/profile_social/domain/profile_models.dart';
 import 'package:ecotrack_mobile/features/shop/domain/shop_models.dart';
+import 'package:ecotrack_mobile/features/shop/presentation/shop_bloc.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 UserProfile _sampleProfile({
@@ -104,9 +108,11 @@ final class _FakeDioAdapter() implements HttpClientAdapter {
 }
 
 final class _StubAuthRepo() implements AuthRepository {
+  Result<AuthSession?, AppError>? restoreResultOverride;
+
   @override
   Future<Result<AuthSession?, AppError>> restoreSession() async =>
-      const Ok(null);
+      restoreResultOverride ?? const Ok(null);
 
   @override
   Future<Result<AuthSession, AppError>> signInWithOAuth({
@@ -439,6 +445,7 @@ void main() {
     testWidgets(
       'Onboarding Step 3 renders in-place OAuth buttons disabled until 152-FZ checked',
       (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
         tester.view.physicalSize = const Size(412, 915);
         tester.view.devicePixelRatio = 1.0;
         addTearDown(tester.view.reset);
@@ -493,6 +500,7 @@ void main() {
     testWidgets(
       'AppRouter redirects AuthAuthenticated to /home and renders 5-tab FloatingBottomNavBar',
       (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
         tester.view.physicalSize = const Size(412, 915);
         tester.view.devicePixelRatio = 1.0;
         addTearDown(tester.view.reset);
@@ -544,6 +552,120 @@ void main() {
         router.dispose();
         listenable.dispose();
         await tester.runAsync(authBloc.close);
+      },
+    );
+
+    testWidgets(
+      'AppRouter normalizes /map?date=today and EcoTrackApp recreates BLoCs across session epoch reset',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        const stepCountChannel = EventChannel('step_count');
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockStreamHandler(
+              stepCountChannel,
+              MockStreamHandler.inline(
+                onListen: (_, _) {
+                  return;
+                },
+                onCancel: (_) {
+                  return;
+                },
+              ),
+            );
+        addTearDown(
+          () => TestDefaultBinaryMessengerBinding
+              .instance
+              .defaultBinaryMessenger
+              .setMockStreamHandler(stepCountChannel, null),
+        );
+
+        final stubAuthRepo = _StubAuthRepo()
+          ..restoreResultOverride = Ok(
+            AuthSession(
+              accessToken: 'tok-1',
+              refreshToken: 'ref-1',
+              expiresInSeconds: 900,
+              isForeignProviderLabMode: false,
+              user: _sampleProfile(),
+            ),
+          );
+        final stubProfileRepo = _StubProfileRepo();
+        final testDeps = AppDependencies(
+          core: deps.core,
+          platform: deps.platform,
+          repositories: .new(
+            authRepository: stubAuthRepo,
+            profileRepository: stubProfileRepo,
+            friendsRepository: deps.friendsRepository,
+            mapActivityRepository: _StubMapActivityRepo(),
+            statsRepository: deps.statsRepository,
+            shopRepository: _StubShopRepo(),
+          ),
+        );
+
+        await tester.pumpWidget(EcoTrackApp(dependencies: testDeps));
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final navContext = tester.element(find.byType(FloatingBottomNavBar));
+        final homeCubitBefore = BlocProvider.of<HomeCubit>(navContext);
+        final shopBlocBefore = BlocProvider.of<ShopBloc>(navContext);
+
+        GoRouter.of(navContext).go('/map?mode=routes&date=today');
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final mapScreen = tester.widget<MapActivityScreen>(
+          find.byType(MapActivityScreen),
+        );
+        final now = DateTime.now();
+        final expectedToday =
+            '${now.year.toString().padLeft(4, '0')}-'
+            '${now.month.toString().padLeft(2, '0')}-'
+            '${now.day.toString().padLeft(2, '0')}';
+        expect(mapScreen.initialDateIso, equals(expectedToday));
+
+        // Logout clears session and increments _sessionEpoch, recreating BLoCs on next sign-in.
+        BlocProvider.of<AuthBloc>(navContext).add(const AuthLogoutRequested());
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 80)),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+
+        final onboardingCtx = tester.element(find.byType(OnboardingScreen));
+        BlocProvider.of<AuthBloc>(onboardingCtx).add(
+          const AuthOAuthRequested(
+            .yandex,
+            ConsentScopeObject(
+              personalData152fz: true,
+              healthStepsSensor: true,
+              backgroundGeolocation: false,
+            ),
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 80)),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+
+        final navAfterContext = tester.element(
+          find.byType(FloatingBottomNavBar),
+        );
+        final homeCubitAfter = BlocProvider.of<HomeCubit>(navAfterContext);
+        final shopBlocAfter = BlocProvider.of<ShopBloc>(navAfterContext);
+        expect(identical(homeCubitBefore, homeCubitAfter), isFalse);
+        expect(identical(shopBlocBefore, shopBlocAfter), isFalse);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 20));
+        deps.outboxDispatcher.stopWorker();
+        await tester.runAsync(deps.stepSensorBridge.stopLivePedometer);
       },
     );
   });

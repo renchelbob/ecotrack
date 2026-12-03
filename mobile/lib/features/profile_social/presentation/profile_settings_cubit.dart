@@ -102,6 +102,9 @@ final class ProfileSettingsCubit(
       emit(const ProfileSettingsLoading());
     }
     final profileRes = await _profileRepo.getProfile(forceRefresh: true);
+    if (isClosed) {
+      return;
+    }
     switch (profileRes) {
       case Err(:final error):
         if (state is ProfileSettingsLoaded) {

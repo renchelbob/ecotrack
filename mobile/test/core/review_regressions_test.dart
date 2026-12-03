@@ -19,6 +19,7 @@ import 'package:ecotrack_mobile/features/auth_fz152/presentation/auth_bloc.dart'
 import 'package:ecotrack_mobile/features/map_activity/domain/map_models.dart';
 import 'package:ecotrack_mobile/features/map_activity/presentation/map_activity_bloc.dart';
 import 'package:ecotrack_mobile/features/profile_social/data/friends_sqlite_dao.dart';
+import 'package:ecotrack_mobile/features/profile_social/data/profile_repository_impl.dart';
 import 'package:ecotrack_mobile/features/profile_social/domain/profile_models.dart';
 import 'package:ecotrack_mobile/features/profile_social/presentation/friends_cubit.dart';
 import 'package:ecotrack_mobile/features/shop/domain/shop_models.dart';
@@ -167,6 +168,11 @@ final class _FakeMapRepo() implements MapActivityRepository {
       <String, Result<DailyActivityDetail, AppError>>{};
   Future<Result<DailyActivityDetail, AppError>> Function(String activityDate)?
   detailOverride;
+  Future<Result<DailyActivityDetail, AppError>> Function(
+    String activityDate,
+    List<RouteSegmentAllocationInput> allocations,
+  )?
+  saveAllocOverride;
 
   @override
   Stream<DailyActivitySummary> watchDailySummary(String activityDate) =>
@@ -198,7 +204,12 @@ final class _FakeMapRepo() implements MapActivityRepository {
   Future<Result<DailyActivityDetail, AppError>> saveRouteAllocations({
     required String activityDate,
     required List<RouteSegmentAllocationInput> allocations,
-  }) async => Err(AppError.fromCode('INTERNAL_SERVER_ERROR'));
+  }) async {
+    if (saveAllocOverride case final handler?) {
+      return await handler(activityDate, allocations);
+    }
+    return Err(AppError.fromCode('INTERNAL_SERVER_ERROR'));
+  }
 
   @override
   Future<Result<DailyActivityDetail, AppError>> deleteRouteAllocation({
@@ -1579,6 +1590,274 @@ void main() {
         cubit.clearError(clearInline: true);
         final afterInlineClear = cubit.state as FriendsLoaded;
         expect(afterInlineClear.inlineErrorText, isNull);
+      });
+
+      test('ShopBloc reconciles owned accessory from cart on 409 SHOP_ACCESSORY_ALREADY_OWNED', () async {
+        final shopRepo = _FakeShopRepo();
+        final profileRepo = _FakeProfileRepo();
+        addTearDown(profileRepo.close);
+
+        const capItem = ShopCatalogItem(
+          id: 'item-cap',
+          sku: 'ACC-CAP',
+          itemType: .mascotAccessory,
+          title: 'Эко-кепка',
+          subtitle: 'Аксессуар',
+          description: 'Кепка для лиса',
+          pricePoints: 100,
+          stockQuantity: 10,
+          maxPerUserPerDay: 1,
+          accessoryCode: 'eco_cap',
+          imageAssetKey: 'cap',
+        );
+        const bottleItem = ShopCatalogItem(
+          id: 'item-bottle',
+          sku: 'BOTTLE-1',
+          itemType: .partnerQr,
+          title: 'Бутылка',
+          subtitle: 'Спорт',
+          description: 'Многоразовая',
+          pricePoints: 50,
+          stockQuantity: 3,
+          maxPerUserPerDay: 2,
+          imageAssetKey: 'bottle',
+        );
+
+        shopRepo
+          ..catalog = const ShopCatalogResponse(
+            fictionalShopBannerRu: ShopCatalogResponse.defaultBannerRu,
+            categories: <String>['Все'],
+            items: <ShopCatalogItem>[capItem, bottleItem],
+          )
+          ..createOrderOverride = (_) async {
+            profileRepo.profile = profileRepo.profile.copyWith(
+              mascot: const MascotVisualState(
+                mood: .happy,
+                dailyGoalProgressRatio: 0.5,
+                unlockedAccessoryCodes: <String>['eco_cap'],
+              ),
+            );
+            return Err(AppError.fromCode('SHOP_ACCESSORY_ALREADY_OWNED'));
+          };
+
+        final bloc = ShopBloc(shopRepo, profileRepo);
+        addTearDown(bloc.close);
+
+        bloc.add(const ShopCatalogRequested());
+        await bloc.stream.firstWhere((s) => s is ShopLoaded);
+
+        bloc
+          ..add(const ShopItemAddedToCart(capItem))
+          ..add(const ShopItemAddedToCart(bottleItem));
+        await bloc.stream.firstWhere(
+          (s) => s is ShopLoaded && s.cart.length == 2,
+        );
+
+        bloc.add(const ShopCheckoutSubmitted());
+        final reconciled = await bloc.stream.firstWhere(
+          (s) =>
+              s is ShopLoaded &&
+              !s.isCheckingOut &&
+              s.bannerError?.code == 'SHOP_ACCESSORY_ALREADY_OWNED',
+        ) as ShopLoaded;
+
+        expect(reconciled.cart.length, equals(1));
+        expect(reconciled.cart.single.item.id, equals('item-bottle'));
+      });
+
+      test('MapActivityBloc ignores late saveRouteAllocations response after date change', () async {
+        final mapRepo = _FakeMapRepo();
+        final profileRepo = _FakeProfileRepo();
+        addTearDown(() async {
+          await mapRepo.close();
+          await profileRepo.close();
+        });
+
+        const dateA = '2026-11-29';
+        const dateB = '2026-11-30';
+        final saveCompleter =
+            Completer<Result<DailyActivityDetail, AppError>>();
+        mapRepo
+          ..detailOverride = ((d) async => Ok(
+            DailyActivityDetail(
+              summary: DailyActivitySummary.emptyForDate(d),
+              isEditable: true,
+              totalGpsWalkingDistanceM: 500.0,
+              trackPoints: const <GpsTrackPointClassified>[],
+              allocations: const <RouteSegmentAllocationItem>[],
+              co2DeltaAppliedGrams: 0,
+            ),
+          ))
+          ..saveAllocOverride = (_, _) => saveCompleter.future;
+
+        final bloc = MapActivityBloc(mapRepo, profileRepo);
+        addTearDown(bloc.close);
+
+        bloc.add(const MapStarted(initialDateIso: dateA));
+        await bloc.stream.firstWhere((s) => s is MapActivityReady);
+
+        bloc
+          ..add(
+            const MapAllocationsSaved(<RouteSegmentAllocationInput>[
+              RouteSegmentAllocationInput(
+                idempotencyKey: '01930000-0000-7000-8000-000000000099',
+                startSeqNo: 0,
+                endSeqNo: 1,
+                replacedTransportMode: .bus,
+              ),
+            ]),
+          )
+          ..add(const MapDateSelected(dateB));
+
+        await bloc.stream.firstWhere(
+          (s) =>
+              s is MapActivityReady &&
+              s.routeView.selectedDateIso == dateB &&
+              !s.routeView.isLoading,
+        );
+
+        saveCompleter.complete(
+          Ok(
+            DailyActivityDetail(
+              summary: DailyActivitySummary.emptyForDate(dateA),
+              isEditable: true,
+              totalGpsWalkingDistanceM: 999.0,
+              trackPoints: const <GpsTrackPointClassified>[],
+              allocations: const <RouteSegmentAllocationItem>[],
+              co2DeltaAppliedGrams: 42,
+            ),
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        final ready = bloc.state as MapActivityReady;
+        expect(ready.routeView.selectedDateIso, equals(dateB));
+        expect(ready.routeView.detail?.summary.activityDate, equals(dateB));
+      });
+
+      test('proxy 401 without error_code on /auth/refresh and retried request maps to 503 without forceLogout', () async {
+        final tokenStore = InMemoryTokenStore();
+        await tokenStore.saveTokens(
+          accessToken: 'expired-access',
+          refreshToken: 'valid-refresh',
+        );
+        var forceLogoutCalls = 0;
+
+        final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:8000'))
+          ..httpClientAdapter = _FakeAdapter((options) async {
+            if (options.path.contains('/auth/refresh')) {
+              return _jsonResponseBody(401, <String, Object?>{
+                'message': 'Upstream gateway 401 without catalog code',
+              });
+            }
+            return _jsonResponseBody(401, <String, Object?>{
+              'error_code': 'AUTH_TOKEN_EXPIRED',
+            });
+          });
+        final client = DioClient(
+          tokenStore: tokenStore,
+          dio: dio,
+          onForceLogout: () => forceLogoutCalls += 1,
+        );
+
+        final refreshEmptyRes = await client.get<Object?>(
+          '/api/v1/users/me',
+          parser: (d) => d,
+        );
+        expect(refreshEmptyRes.isErr, isTrue);
+        expect(
+          refreshEmptyRes.errorOrNull?.code,
+          equals('DATABASE_UNAVAILABLE'),
+        );
+        expect(forceLogoutCalls, equals(0));
+        expect(await tokenStore.getRefreshToken(), equals('valid-refresh'));
+
+        dio.httpClientAdapter = _FakeAdapter((options) async {
+          if (options.path.contains('/auth/refresh')) {
+            return _jsonResponseBody(200, <String, Object?>{
+              'access_token': 'fresh-access',
+              'refresh_token': 'fresh-refresh',
+              'expires_in_seconds': 900,
+            });
+          }
+          if (options.headers['Authorization'] == 'Bearer fresh-access') {
+            return _jsonResponseBody(401, <String, Object?>{
+              'message': 'Proxy 401 on retried request',
+            });
+          }
+          return _jsonResponseBody(401, <String, Object?>{
+            'error_code': 'AUTH_TOKEN_EXPIRED',
+          });
+        });
+
+        final retryEmptyRes = await client.get<Object?>(
+          '/api/v1/users/me',
+          parser: (d) => d,
+        );
+        expect(retryEmptyRes.isErr, isTrue);
+        expect(retryEmptyRes.errorOrNull?.code, equals('DATABASE_UNAVAILABLE'));
+        expect(forceLogoutCalls, equals(0));
+        expect(await tokenStore.getAccessToken(), equals('fresh-access'));
+      });
+
+      test('ProfileRepositoryImpl.deleteAccount keeps outbox paused on forceLogout failure and wipe resets personal_car', () async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final db = await openMemoryDb();
+        await db.update(
+          'local_transport_catalog',
+          const <String, Object?>{
+            'co2_grams_per_km': 250.0,
+            'co2_grams_per_meter': 0.25000,
+          },
+          where: 'mode_code = ?',
+          whereArgs: const <Object?>['personal_car'],
+        );
+
+        final outbox = OutboxDispatcher();
+        addTearDown(outbox.dispose);
+        outbox.startWorker();
+
+        final tokenStore = InMemoryTokenStore();
+        await tokenStore.saveTokens(
+          accessToken: 'revoked-access',
+          refreshToken: 'revoked-refresh',
+        );
+        final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:8000'))
+          ..httpClientAdapter = _FakeAdapter(
+            (_) async => _jsonResponseBody(401, <String, Object?>{
+              'error_code': 'AUTH_TOKEN_INVALID',
+            }),
+          );
+        final repo = ProfileRepositoryImpl(
+          DioClient(tokenStore: tokenStore, dio: dio),
+          SqliteDatabase.instance,
+          tokenStore,
+          outbox,
+        );
+        addTearDown(repo.dispose);
+
+        final delRes = await repo.deleteAccount(
+          'Leaving test',
+          'DELETE_MY_DATA_152FZ',
+        );
+        expect(delRes.isErr, isTrue);
+        expect(
+          delRes.errorOrNull?.clientAction,
+          equals(ClientErrorAction.forceLogout),
+        );
+        expect(outbox.isPausedForGate, isTrue);
+
+        await SqliteDatabase.instance.wipeAllUserData();
+        final rows = await db.query(
+          'local_transport_catalog',
+          where: 'mode_code = ?',
+          whereArgs: const <Object?>['personal_car'],
+        );
+        expect(rows.single['co2_grams_per_km'], equals(192.0));
+
+        expect(
+          const UpdateUserProfileRequest(clearAvatarUrl: true).toJson(),
+          equals(<String, Object?>{'avatar_url': null}),
+        );
       });
     },
   );

@@ -126,6 +126,7 @@ final class AppRouter._() {
                       initialDateIso: rawDate != null
                           ? MapActivityBloc.normalizeActivityDate(rawDate)
                           : null,
+                      navigationNonce: state.uri.queryParameters['r'],
                     );
                   },
                 ),

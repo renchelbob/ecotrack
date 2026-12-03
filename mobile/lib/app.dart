@@ -157,9 +157,11 @@ final class _EcoTrackAppState()
 
   late final AuthBloc _authBloc;
   late final bool _ownsAuthBloc;
-  late final AuthRouterListenable _routerListenable;
-  late final GoRouter _router;
+  late AuthRouterListenable _routerListenable;
+  late GoRouter _router;
   late final SyncStatusCubit _syncStatusCubit;
+  final List<({GoRouter router, AuthRouterListenable listenable})>
+  _retiredRouters = <({GoRouter router, AuthRouterListenable listenable})>[];
   StreamSubscription<String>? _deepLinkSub;
   StreamSubscription<AuthState>? _authStateSub;
   bool _isCheckingGateSession = false;
@@ -206,14 +208,9 @@ final class _EcoTrackAppState()
       deps.stepSensorBridge,
     );
 
-    _routerListenable = AuthRouterListenable(_authBloc);
-    _router = AppRouter.createRouter(
-      authBloc: _authBloc,
-      refreshListenable: _routerListenable,
-      onRequestStepsPermission: deps.stepSensorBridge.requestPermissions,
-      onRequestGpsPermission:
-          deps.gpsForegroundService.checkAndRequestPermission,
-    );
+    final (:listenable, :router) = _buildRouter(deps);
+    _routerListenable = listenable;
+    _router = router;
 
     _deepLinkSub = deps.pushProvider.onNotificationTapDeepLink.listen((uri) {
       final target = EcoTrackApp.resolveDeepLinkLocation(uri);
@@ -268,6 +265,28 @@ final class _EcoTrackAppState()
     );
   }
 
+  ({AuthRouterListenable listenable, GoRouter router}) _buildRouter(
+    AppDependencies deps,
+  ) {
+    final listenable = AuthRouterListenable(_authBloc);
+    final router = AppRouter.createRouter(
+      authBloc: _authBloc,
+      refreshListenable: listenable,
+      onRequestStepsPermission: deps.stepSensorBridge.requestPermissions,
+      onRequestGpsPermission:
+          deps.gpsForegroundService.checkAndRequestPermission,
+    );
+    return (listenable: listenable, router: router);
+  }
+
+  void _disposeRetiredRouters() {
+    for (final entry in _retiredRouters) {
+      entry.router.dispose();
+      entry.listenable.dispose();
+    }
+    _retiredRouters.clear();
+  }
+
   Future<void> _onSessionCleared(AppDependencies deps) async {
     await deps.stepSensorBridge.stopLivePedometer();
     await deps.gpsForegroundService.stopTracking(
@@ -280,7 +299,18 @@ final class _EcoTrackAppState()
     await deps.gpsForegroundService.resetSessionState();
     _syncStatusCubit.reset();
     if (mounted) {
+      final retired = (router: _router, listenable: _routerListenable);
+      _retiredRouters.add(retired);
+      final (:listenable, :router) = _buildRouter(deps);
+      _routerListenable = listenable;
+      _router = router;
       setState(() => _sessionEpoch += 1);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_retiredRouters.remove(retired)) {
+          retired.router.dispose();
+          retired.listenable.dispose();
+        }
+      });
     }
   }
 
@@ -298,6 +328,7 @@ final class _EcoTrackAppState()
     unawaited(_deepLinkSub?.cancel());
     unawaited(_authStateSub?.cancel());
     unawaited(_syncStatusCubit.close());
+    _disposeRetiredRouters();
     _router.dispose();
     _routerListenable.dispose();
     if (_ownsAuthBloc) {

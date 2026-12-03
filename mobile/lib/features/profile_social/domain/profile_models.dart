@@ -534,6 +534,7 @@ final class const UserProfile({
 final class const UpdateUserProfileRequest({
   final String? displayName,
   final String? avatarUrl,
+  final bool clearAvatarUrl = false,
   final int? dailyStepGoal,
   final int? dailyCo2GoalGrams,
   final int? strideLengthCm,
@@ -543,7 +544,10 @@ final class const UpdateUserProfileRequest({
 }) {
   Map<String, Object?> toJson() => {
     if (displayName != null) 'display_name': displayName,
-    if (avatarUrl != null) 'avatar_url': avatarUrl,
+    if (clearAvatarUrl)
+      'avatar_url': null
+    else if (avatarUrl != null)
+      'avatar_url': avatarUrl,
     if (dailyStepGoal != null) 'daily_step_goal': dailyStepGoal,
     if (dailyCo2GoalGrams != null) 'daily_co2_goal_grams': dailyCo2GoalGrams,
     if (strideLengthCm != null) 'stride_length_cm': strideLengthCm,

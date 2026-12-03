@@ -26,23 +26,23 @@ final class TokenRefreshInterceptor({
     final statusCode = err.response?.statusCode;
     final requestPath =
         Uri.tryParse(err.requestOptions.path)?.path ?? err.requestOptions.path;
-
-    if (statusCode != 401 ||
-        requestPath == _refreshPath ||
-        requestPath == _exchangePath ||
-        err.requestOptions.extra[_retriedFlag] == true) {
-      handler.next(err);
-      return;
-    }
-
     final errorCode = _extractErrorCode(err.response?.data);
-    if (errorCode == null) {
+
+    if (statusCode == 401 && errorCode == null) {
       handler.next(
         _buildSyntheticUnavailableException(
           err.requestOptions,
           err.response?.requestOptions ?? err.requestOptions,
         ),
       );
+      return;
+    }
+
+    if (statusCode != 401 ||
+        requestPath == _refreshPath ||
+        requestPath == _exchangePath ||
+        err.requestOptions.extra[_retriedFlag] == true) {
+      handler.next(err);
       return;
     }
     if (errorCode != 'AUTH_TOKEN_EXPIRED') {
@@ -166,6 +166,16 @@ final class TokenRefreshInterceptor({
       final response = await retryDio.fetch<Object?>(retryOptions);
       handler.resolve(response);
     } on DioException catch (retryErr) {
+      if (retryErr.response?.statusCode == 401 &&
+          _extractErrorCode(retryErr.response?.data) == null) {
+        handler.next(
+          _buildSyntheticUnavailableException(
+            original,
+            retryErr.response?.requestOptions ?? original,
+          ),
+        );
+        return;
+      }
       handler.next(retryErr);
     }
   }

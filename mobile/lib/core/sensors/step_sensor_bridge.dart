@@ -42,6 +42,7 @@ final class StepSensorBridge({
   bool _hasLifecycleObserver = false;
   bool _isListening = false;
   bool _disposed = false;
+  int _sessionGeneration = 0;
 
   SqliteDatabase get _database => db ?? SqliteDatabase.instance;
 
@@ -202,11 +203,20 @@ final class StepSensorBridge({
     _periodicSyncTimer?.cancel();
     _periodicSyncTimer = null;
     _unregisterLifecycleObserver();
-    await _pedometerSub?.cancel();
+    try {
+      await _pedometerSub?.cancel();
+    } on PlatformException {
+      _pedometerSub = null;
+      return;
+    } on MissingPluginException {
+      _pedometerSub = null;
+      return;
+    }
     _pedometerSub = null;
   }
 
   void resetSessionState() {
+    _sessionGeneration += 1;
     _lastAutoQueuedSteps = 0;
     _latestLiveSteps = 0;
     _lastYesterdaySyncLocalDate = null;
@@ -457,6 +467,7 @@ final class StepSensorBridge({
   Future<void> _syncYesterdayIfNeeded({
     ({String userId, int strideLengthCm})? profile,
   }) async {
+    final gen = _sessionGeneration;
     final now = DateTime.now();
     final todayIso = _formatLocalDate(now);
     if (_disposed ||
@@ -465,7 +476,10 @@ final class StepSensorBridge({
       return;
     }
     final resolvedProfile = profile ?? await _readLocalProfileMeta();
-    if (_disposed || resolvedProfile == null) {
+    if (_disposed ||
+        gen != _sessionGeneration ||
+        resolvedProfile == null ||
+        !_database.isInitialized) {
       return;
     }
     _lastYesterdaySyncLocalDate = todayIso;
@@ -478,6 +492,9 @@ final class StepSensorBridge({
     final yesterday = now.subtract(const Duration(days: 1));
     final yesterdayIso = _formatLocalDate(yesterday);
     final row = await _loadSummaryRow(yesterdayIso);
+    if (_disposed || gen != _sessionGeneration || !_database.isInitialized) {
+      return;
+    }
     final lastSyncedMs = (row?['last_synced_at_ms'] as num?)?.toInt();
     if (row != null &&
         row['sync_status'] == 'synced' &&
@@ -487,6 +504,9 @@ final class StepSensorBridge({
     }
 
     final healthSteps = await fetchAuthoritativeDailySteps(yesterday);
+    if (_disposed || gen != _sessionGeneration || !_database.isInitialized) {
+      return;
+    }
     final savedRaw = (row?['raw_sensor_steps'] as num?)?.toInt() ?? 0;
     final effective = math.min(
       math.max(healthSteps, savedRaw),
@@ -505,6 +525,9 @@ final class StepSensorBridge({
       effectiveSteps: effective,
       baseline: (row?['pedometer_boot_baseline'] as num?)?.toInt(),
     );
+    if (_disposed || gen != _sessionGeneration || !_database.isInitialized) {
+      return;
+    }
 
     if (effective > savedRaw || row?['sync_status'] != 'synced') {
       await _enqueueStepsOutboxIfConfigured(

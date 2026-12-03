@@ -330,12 +330,15 @@ final class const _EcoTopBannerCard({
               ],
               ConstrainedBox(
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                child: IconButton(
-                  onPressed: onDismiss,
-                  icon: const Icon(
-                    Icons.close,
-                    color: EcoColors.inkPrimary,
-                    size: 18,
+                child: Semantics(
+                  label: 'Закрыть уведомление',
+                  child: IconButton(
+                    onPressed: onDismiss,
+                    icon: const Icon(
+                      Icons.close,
+                      color: EcoColors.inkPrimary,
+                      size: 18,
+                    ),
                   ),
                 ),
               ),

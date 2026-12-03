@@ -168,8 +168,8 @@ final class OAuthPkceClient({
         .vk => const OAuthProviderConfig(
           clientId: _vkClientId,
           serviceConfig: AuthorizationServiceConfiguration(
-            authorizationEndpoint: 'https://id.vk.com/authorize',
-            tokenEndpoint: 'https://id.vk.com/oauth2/auth',
+            authorizationEndpoint: 'https://id.vk.ru/authorize',
+            tokenEndpoint: 'https://id.vk.ru/oauth2/auth',
           ),
           scopes: ['vkid.personal_info', 'email'],
         ),
@@ -305,6 +305,18 @@ final class OAuthPkceClient({
         ),
       );
     } on PlatformException catch (error) {
+      if (error.code == 'OAUTH_CANCELLED') {
+        return const Err(
+          AppError(
+            code: 'OAUTH_CANCELLED',
+            httpStatus: 400,
+            domain: 'auth',
+            retryable: false,
+            clientAction: .showBanner,
+            uiMessageRu: 'Авторизация отменена пользователем',
+          ),
+        );
+      }
       if (error.code == 'OAUTH_STATE_MISMATCH' ||
           error.code == 'OAUTH_PKCE_VERIFICATION_FAILED') {
         return Err(AppError.fromCode('OAUTH_PKCE_VERIFICATION_FAILED'));

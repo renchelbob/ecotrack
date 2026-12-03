@@ -152,6 +152,9 @@ final class ShopBloc(
           emit(ShopFailure(error));
         }
       case Ok(:final value):
+        final ownedCodes =
+            profileRes.valueOrNull?.mascot.unlockedAccessoryCodes.toSet() ??
+            const <String>{};
         final balance =
             profileRes.valueOrNull?.pointsBalance ??
             ledgerRes.valueOrNull?.pointsBalance;
@@ -161,7 +164,11 @@ final class ShopBloc(
               catalog: value,
               orders: ordersRes.valueOrNull?.orders,
               ledger: ledgerRes.valueOrNull,
-              cart: _reconcileCartWithCatalog(loaded.cart, value.items),
+              cart: _reconcileCartWithCatalog(
+                loaded.cart,
+                value.items,
+                ownedAccessoryCodes: ownedCodes,
+              ),
               pointsBalance: balance ?? loaded.pointsBalance,
               bannerError: ordersRes.errorOrNull,
               clearFeedback: ordersRes.errorOrNull == null,
@@ -183,8 +190,9 @@ final class ShopBloc(
 
   List<CartLine> _reconcileCartWithCatalog(
     List<CartLine> cart,
-    List<ShopCatalogItem> catalogItems,
-  ) {
+    List<ShopCatalogItem> catalogItems, {
+    Set<String> ownedAccessoryCodes = const <String>{},
+  }) {
     final itemsById = <String, ShopCatalogItem>{
       for (final item in catalogItems) item.id: item,
     };
@@ -192,6 +200,11 @@ final class ShopBloc(
     for (final line in cart) {
       final freshItem = itemsById[line.item.id];
       if (freshItem == null) {
+        continue;
+      }
+      if (freshItem.itemType == .mascotAccessory &&
+          freshItem.accessoryCode != null &&
+          ownedAccessoryCodes.contains(freshItem.accessoryCode)) {
         continue;
       }
       final maxAllowed = _maxAvailableForItem(freshItem);
@@ -356,19 +369,30 @@ final class ShopBloc(
     AppError error,
     Emitter<ShopState> emit,
   ) async {
+    final isAlreadyOwned = error.code == 'SHOP_ACCESSORY_ALREADY_OWNED';
     final isCatalogStale =
         error.code == 'SHOP_ITEM_NOT_FOUND' ||
         error.code == 'SHOP_ITEM_INACTIVE' ||
         error.code == 'SHOP_ITEM_OUT_OF_STOCK' ||
-        error.httpStatus == 404;
+        error.httpStatus == 404 ||
+        isAlreadyOwned;
     if (isCatalogStale) {
       final catalogRes = await _shopRepo.getCatalog();
       if (isClosed) return;
+      var ownedCodes = const <String>{};
+      if (isAlreadyOwned) {
+        final profileRes = await _profileRepo.getProfile(forceRefresh: true);
+        if (isClosed) return;
+        ownedCodes =
+            profileRes.valueOrNull?.mascot.unlockedAccessoryCodes.toSet() ??
+            const <String>{};
+      }
       if (catalogRes case Ok(value: final freshCatalog)) {
         if (state case final ShopLoaded current) {
           final reconciled = _reconcileCartWithCatalog(
             current.cart,
             freshCatalog.items,
+            ownedAccessoryCodes: ownedCodes,
           );
           emit(
             current.copyWith(
@@ -392,6 +416,7 @@ final class ShopBloc(
     Emitter<ShopState> emit,
   ) async {
     final ordersRes = await _shopRepo.getMyOrders();
+    if (isClosed) return;
     if (state case final ShopLoaded loaded) {
       switch (ordersRes) {
         case Ok(:final value):
@@ -407,6 +432,7 @@ final class ShopBloc(
     Emitter<ShopState> emit,
   ) async {
     final ledgerRes = await _shopRepo.getPointLedger();
+    if (isClosed) return;
     if (state case final ShopLoaded loaded) {
       switch (ledgerRes) {
         case Ok(:final value):
@@ -424,16 +450,20 @@ final class ShopBloc(
     Emitter<ShopState> emit,
   ) async {
     final res = await _shopRepo.activateStreakFreeze();
+    if (isClosed) return;
     if (state case final ShopLoaded loaded) {
       switch (res) {
         case Ok(:final value):
           await _profileRepo.cacheProfile(value);
-          emit(
-            loaded.copyWith(
-              pointsBalance: value.pointsBalance,
-              feedbackMessage: 'Заморозка стрика активирована',
-            ),
-          );
+          if (isClosed) return;
+          if (state case final ShopLoaded current) {
+            emit(
+              current.copyWith(
+                pointsBalance: value.pointsBalance,
+                feedbackMessage: 'Заморозка стрика активирована',
+              ),
+            );
+          }
         case Err(:final error):
           emit(loaded.copyWith(bannerError: error));
       }

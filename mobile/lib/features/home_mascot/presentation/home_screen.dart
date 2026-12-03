@@ -619,7 +619,9 @@ final class const _Co2CardExpanded({required final TodayCardMetrics metrics})
           final y = now.year.toString().padLeft(4, '0');
           final m = now.month.toString().padLeft(2, '0');
           final d = now.day.toString().padLeft(2, '0');
-          context.go('/map?mode=routes&date=$y-$m-$d');
+          context.go(
+            '/map?mode=routes&date=$y-$m-$d&r=${now.millisecondsSinceEpoch}',
+          );
         },
         child: const Text('Уточнить транспорт на карте →'),
       ),

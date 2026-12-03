@@ -389,19 +389,22 @@ final class MapActivityBloc(
         nextEnabled,
         intervalSeconds: interval,
       );
+      if (isClosed) return;
       unawaited(
         _profileRepo.updateProfile(
           UpdateUserProfileRequest(isGpsTrackingEnabled: nextEnabled),
         ),
       );
-      emit(
-        ready.copyWith(
-          routeView: ready.routeView.copyWith(isGpsEnabled: nextEnabled),
-          feedbackMessage: nextEnabled
-              ? 'Запись GPS-маршрута включена ($interval с)'
-              : 'Запись GPS-маршрута остановлена',
-        ),
-      );
+      if (state case final MapActivityReady current) {
+        emit(
+          current.copyWith(
+            routeView: current.routeView.copyWith(isGpsEnabled: nextEnabled),
+            feedbackMessage: nextEnabled
+                ? 'Запись GPS-маршрута включена ($interval с)'
+                : 'Запись GPS-маршрута остановлена',
+          ),
+        );
+      }
     }
   }
 
@@ -415,20 +418,23 @@ final class MapActivityBloc(
           true,
           intervalSeconds: event.intervalSeconds,
         );
+        if (isClosed) return;
       }
       unawaited(
         _profileRepo.updateProfile(
           UpdateUserProfileRequest(gpsIntervalSeconds: event.intervalSeconds),
         ),
       );
-      emit(
-        ready.copyWith(
-          routeView: ready.routeView.copyWith(
-            gpsIntervalSeconds: event.intervalSeconds,
+      if (state case final MapActivityReady current) {
+        emit(
+          current.copyWith(
+            routeView: current.routeView.copyWith(
+              gpsIntervalSeconds: event.intervalSeconds,
+            ),
+            feedbackMessage: 'Интервал GPS: ${event.intervalSeconds} сек',
           ),
-          feedbackMessage: 'Интервал GPS: ${event.intervalSeconds} сек',
-        ),
-      );
+        );
+      }
     }
   }
 
@@ -437,23 +443,33 @@ final class MapActivityBloc(
     Emitter<MapActivityState> emit,
   ) async {
     if (state case final MapActivityReady ready) {
+      final mutationDate = ready.routeView.selectedDateIso;
       emit(ready.copyWith(isSubmitting: true, clearFeedback: true));
       final res = await _mapRepo.saveRouteAllocations(
-        activityDate: ready.routeView.selectedDateIso,
+        activityDate: mutationDate,
         allocations: event.allocations,
       );
+      if (isClosed) return;
       if (state case final MapActivityReady current) {
+        final isSameDate = current.routeView.selectedDateIso == mutationDate;
         switch (res) {
           case Ok(:final value):
             emit(
               current.copyWith(
                 isSubmitting: false,
-                routeView: current.routeView.copyWith(detail: value),
+                routeView: isSameDate
+                    ? current.routeView.copyWith(detail: value)
+                    : current.routeView,
                 feedbackMessage: 'Участок маршрута сохранён',
               ),
             );
           case Err(:final error):
-            emit(current.copyWith(isSubmitting: false, bannerError: error));
+            emit(
+              current.copyWith(
+                isSubmitting: false,
+                bannerError: isSameDate ? error : null,
+              ),
+            );
         }
       }
     }
@@ -464,23 +480,33 @@ final class MapActivityBloc(
     Emitter<MapActivityState> emit,
   ) async {
     if (state case final MapActivityReady ready) {
+      final mutationDate = ready.routeView.selectedDateIso;
       emit(ready.copyWith(isSubmitting: true, clearFeedback: true));
       final res = await _mapRepo.deleteRouteAllocation(
-        activityDate: ready.routeView.selectedDateIso,
+        activityDate: mutationDate,
         allocationId: event.allocationId,
       );
+      if (isClosed) return;
       if (state case final MapActivityReady current) {
+        final isSameDate = current.routeView.selectedDateIso == mutationDate;
         switch (res) {
           case Ok(:final value):
             emit(
               current.copyWith(
                 isSubmitting: false,
-                routeView: current.routeView.copyWith(detail: value),
+                routeView: isSameDate
+                    ? current.routeView.copyWith(detail: value)
+                    : current.routeView,
                 feedbackMessage: 'Разметка участка удалена',
               ),
             );
           case Err(:final error):
-            emit(current.copyWith(isSubmitting: false, bannerError: error));
+            emit(
+              current.copyWith(
+                isSubmitting: false,
+                bannerError: isSameDate ? error : null,
+              ),
+            );
         }
       }
     }
@@ -512,6 +538,7 @@ final class MapActivityBloc(
         zoom: event.zoom,
         fractions: ready.wasteView.activeFilters.toList(),
       );
+      if (isClosed) return;
       if (state case final MapActivityReady current) {
         switch (res) {
           case Ok(:final value):
@@ -579,6 +606,7 @@ final class MapActivityBloc(
         ),
       );
       final res = await _mapRepo.getWastePointDetail(event.pointId);
+      if (isClosed) return;
       if (state case final MapActivityReady current) {
         switch (res) {
           case Ok(:final value):
@@ -624,6 +652,7 @@ final class MapActivityBloc(
       final pos =
           ready.currentPosition ??
           await _mapRepo.getLastKnownOrCurrentPosition();
+      if (isClosed) return;
       final selected = ready.wasteView.selectedPoint;
       final lat = pos?.lat ?? selected?.lat ?? 58.6035;
       final lon = pos?.lon ?? selected?.lon ?? 49.6680;
@@ -634,14 +663,19 @@ final class MapActivityBloc(
         userLat: lat,
         userLon: lon,
       );
+      if (isClosed) return;
       if (state case final MapActivityReady current) {
         switch (res) {
           case Ok(:final value):
             final detailRes = await _mapRepo.getWastePointDetail(event.pointId);
+            if (isClosed) return;
+            if (state is! MapActivityReady) return;
+            final refreshedCurrent = state as MapActivityReady;
             final latestDetail =
-                detailRes.valueOrNull ?? current.wasteView.selectedPoint;
+                detailRes.valueOrNull ??
+                refreshedCurrent.wasteView.selectedPoint;
             final isConfirmation = event.reportType == .confirmWorking;
-            final updatedPts = current.wasteView.points
+            final updatedPts = refreshedCurrent.wasteView.points
                 .map(
                   (p) => p.id == event.pointId
                       ? WastePointMapItem(
@@ -665,9 +699,9 @@ final class MapActivityBloc(
                 )
                 .toList();
             emit(
-              current.copyWith(
+              refreshedCurrent.copyWith(
                 isSubmitting: false,
-                wasteView: current.wasteView.copyWith(
+                wasteView: refreshedCurrent.wasteView.copyWith(
                   points: updatedPts,
                   selectedPoint: latestDetail,
                 ),
@@ -750,6 +784,7 @@ final class MapActivityBloc(
     if (state case final MapActivityReady ready) {
       emit(ready.copyWith(isSubmitting: true, clearFeedback: true));
       final res = await _mapRepo.suggestWastePoint(event.request);
+      if (isClosed) return;
       if (state case final MapActivityReady current) {
         switch (res) {
           case Ok(:final value):
@@ -787,6 +822,7 @@ final class MapActivityBloc(
     Emitter<MapActivityState> emit,
   ) async {
     final pos = await _mapRepo.getLastKnownOrCurrentPosition();
+    if (isClosed) return;
     if (pos != null && state is MapActivityReady) {
       final ready = state as MapActivityReady;
       emit(ready.copyWith(currentPosition: pos));

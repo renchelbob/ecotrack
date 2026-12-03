@@ -91,15 +91,17 @@ final class _MyVehicleScreenState() extends State<MyVehicleScreen> {
   void _onSavePressed(FuelType draftFuel) {
     final parsed = _parseConsumption(_consumptionController.text);
     final isValid = _isValidConsumption(parsed);
-    if (!isValid && _consumptionTextError == null) {
-      setState(() => _consumptionTextError = 'Введите число от 0.1 до 50.0');
+    if (!isValid) {
+      if (_consumptionTextError == null) {
+        setState(() => _consumptionTextError = 'Введите число от 0.1 до 50.0');
+      }
+      return;
     }
-    final effectiveConsumption = isValid ? parsed : -1.0;
     unawaited(
       context.read<VehicleCubit>().saveVehicle(
         _nameController.text,
         draftFuel,
-        effectiveConsumption,
+        parsed,
       ),
     );
   }
@@ -108,6 +110,16 @@ final class _MyVehicleScreenState() extends State<MyVehicleScreen> {
   Widget build(BuildContext context) =>
       BlocConsumer<VehicleCubit, VehicleState>(
         listener: (context, state) {
+          if (state case final VehicleUnconfigured unconfigured
+              when unconfigured.feedbackMessage != null) {
+            _syncedControllers = false;
+            _nameController.text = unconfigured.draftName;
+            _consumptionController.text = unconfigured.draftConsumption
+                .toStringAsFixed(1);
+            if (_consumptionTextError != null) {
+              setState(() => _consumptionTextError = null);
+            }
+          }
           final err = switch (state) {
             VehicleConfigured(:final activeError) => activeError,
             VehicleUnconfigured(:final activeError) => activeError,
