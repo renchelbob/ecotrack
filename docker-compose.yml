@@ -1,9 +1,11 @@
 name: ecotrack-mvp
 
+x-database-environment: &database-environment
+  DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://ecotrack:ecotrack_dev_password_2026@db:5432/ecotrack}
+
 services:
   db:
     image: postgis/postgis:17-3.5-alpine
-    container_name: ecotrack-db
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-ecotrack}
@@ -27,17 +29,16 @@ services:
       - "-c"
       - "log_min_duration_statement=250"
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
     volumes:
       - ecotrack_pgdata:/var/lib/postgresql/data
-      - ./contracts/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
     deploy:
       resources:
         limits:
           cpus: "1.0"
           memory: 512M
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ecotrack} -d ${POSTGRES_DB:-ecotrack}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-ecotrack} -d ${POSTGRES_DB:-ecotrack}"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -55,10 +56,11 @@ services:
       context: ./backend
       dockerfile: Dockerfile
       target: migrations
-    container_name: ecotrack-migrate
     restart: "no"
     env_file:
-      - .env
+      - path: .env
+        required: false
+    environment: *database-environment
     volumes:
       - ./contracts:/contracts:ro
     depends_on:
@@ -73,12 +75,17 @@ services:
       dockerfile: Dockerfile
       target: runtime
     image: ecotrack-api:latest
-    container_name: ecotrack-api
     restart: unless-stopped
     env_file:
-      - .env
+      - path: .env
+        required: false
+    environment:
+      <<: *database-environment
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY is required (at least 32 bytes)}
+      FZ152_DELETION_HMAC_SECRET: ${FZ152_DELETION_HMAC_SECRET:?FZ152_DELETION_HMAC_SECRET is required (at least 32 bytes)}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,${ECOTRACK_BRIDGE_GATEWAY:-172.30.239.1}}
     ports:
-      - "${API_BIND_HOST:-127.0.0.1}:8000:8000"
+      - "${API_BIND_HOST:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"
     volumes:
       - ./contracts/error_catalog.json:/app/contracts/error_catalog.json:ro
       - ./secrets:/app/secrets:ro
@@ -117,11 +124,12 @@ services:
       context: ./backend
       dockerfile: Dockerfile
       target: etl
-    container_name: ecotrack-etl
     profiles:
       - etl
     env_file:
-      - .env
+      - path: .env
+        required: false
+    environment: *database-environment
     volumes:
       - ./data/osm:/data/osm
     depends_on:
@@ -139,9 +147,12 @@ services:
 
 volumes:
   ecotrack_pgdata:
-    name: ecotrack_pgdata
+    name: ${ECOTRACK_PGDATA_VOLUME:-ecotrack_pgdata}
 
 networks:
   ecotrack_internal:
-    name: ecotrack_internal
     driver: bridge
+    ipam:
+      config:
+        - subnet: ${ECOTRACK_BRIDGE_SUBNET:-172.30.239.0/28}
+          gateway: ${ECOTRACK_BRIDGE_GATEWAY:-172.30.239.1}
