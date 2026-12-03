@@ -1,0 +1,40 @@
+rules:
+  - id: ecotrack-ledger-update
+    languages: [generic]
+    message: Ledger rows are immutable.
+    severity: ERROR
+    pattern-regex: '(?i)\bUPDATE\s+point_ledger\b'
+  - id: ecotrack-balance-update
+    languages: [generic]
+    message: Balance is synchronised by the point_ledger insert trigger.
+    severity: ERROR
+    pattern-regex: >-
+      (?is)\bUPDATE[\s"''+]+(?:public\.)?users[\s"''+]+SET[\s"''+]+[^;]*?\bpoints_(?:[\s"''+]*)balance[\s"''+]*=
+  - id: ecotrack-direct-ledger-delete
+    languages: [generic]
+    message: Ledger rows may be removed only by the account erasure cascade.
+    severity: ERROR
+    pattern-regex: '(?i)\bDELETE\s+FROM\s+point_ledger\b'
+  - id: ban-future-annotations-py314
+    languages: [python]
+    severity: ERROR
+    message: Use native Python 3.14 annotations.
+    pattern: from __future__ import annotations
+  - id: ban-pydantic-v1-methods
+    languages: [python]
+    severity: ERROR
+    message: Use Pydantic v2 model_dump or model_validate.
+    pattern-either:
+      - pattern: $MODEL.dict(...)
+      - pattern: $MODEL.parse_obj(...)
+      - pattern: $MODEL.from_orm(...)
+  - id: ban-sql-fstring-interpolation
+    languages: [python]
+    severity: ERROR
+    message: Bind SQL arguments through positional asyncpg parameters.
+    pattern-either:
+      - pattern: $CONN.fetch(f"...", ...)
+      - pattern: $CONN.fetchrow(f"...", ...)
+      - pattern: $CONN.fetchval(f"...", ...)
+      - pattern: $CONN.execute(f"...", ...)
+      - pattern: $CONN.executemany(f"...", ...)
