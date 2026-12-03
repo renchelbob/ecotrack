@@ -1,4 +1,8 @@
 import os
+import subprocess
+import sys
+from pathlib import Path
+from uuid import uuid7
 
 import pytest
 from fastapi.testclient import TestClient
@@ -20,6 +24,71 @@ def test_startup_rejects_short_secrets(monkeypatch: pytest.MonkeyPatch, name: st
     monkeypatch.setenv(name, "x" * 31)
     with pytest.raises(ValueError, match=f"{name} must be at least 32 bytes"), TestClient(app):
         pytest.fail("Application lifespan started with an invalid secret")
+
+
+def test_production_disables_docs_and_google_oauth() -> None:
+    code = """
+from fastapi.testclient import TestClient
+from app.main import app
+with TestClient(app) as client:
+    assert app.state.settings.app_env == 'production'
+    assert app.state.settings.academic_lab_allow_google_oauth is False
+    assert client.get('/healthz').status_code == 200
+    for path in ('/docs', '/redoc', '/openapi.json'):
+        assert client.get(path).status_code == 404
+"""
+    result = subprocess.run(  # noqa: S603 — fixed test script, no shell.
+        [sys.executable, "-c", code],
+        cwd=Path(__file__).resolve().parents[2],
+        env=dict(
+            os.environ,
+            APP_ENV="production",
+            ACADEMIC_LAB_ALLOW_GOOGLE_OAUTH="true",
+            DATABASE_URL="postgresql://invalid:invalid@127.0.0.1:1/invalid",
+        ),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    ("provider", "fields"),
+    [
+        ("yandex", {"code_verifier": "!" * 43}),
+        ("yandex", {"redirect_uri": "https://wrong.example.org/callback"}),
+        ("vk", {}),
+        ("vk", {"device_id": "vk-device"}),
+        ("vk", {"state": "vk-state"}),
+    ],
+)
+def test_invalid_oauth_input_is_rejected_without_database(
+    monkeypatch: pytest.MonkeyPatch, provider: str, fields: dict[str, str]
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://invalid:invalid@127.0.0.1:1/invalid")
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/auth/oauth/exchange",
+            headers={"Idempotency-Key": str(uuid7())},
+            json={
+                "provider": provider,
+                "authorization_code": "test-code",
+                "code_verifier": "v" * 43,
+                "redirect_uri": "ecotrack://auth/callback",
+                "device_fingerprint": "test-device-001",
+                "policy_version": "test-policy",
+                "consent_scope": {
+                    "personal_data_152fz": True,
+                    "health_steps_sensor": True,
+                    "background_geolocation": False,
+                },
+                **fields,
+            },
+        )
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "OAUTH_PKCE_VERIFICATION_FAILED"
 
 
 def test_probes_when_postgres_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:

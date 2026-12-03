@@ -55,11 +55,11 @@ async def replay_mutation[T: BaseModel | None](
             await wait_for_in_flight_key(connection, scope, key)
         row = await connection.fetchrow(_SELECT_RECEIPT, scope, key)
         if row is not None:
-            if authorize_replay is not None:
-                await authorize_replay()
             if row["expired"]:
                 await connection.execute(_DELETE_RECEIPT, scope, key)
             else:
+                if authorize_replay is not None:
+                    await authorize_replay()
                 _check_payload(row, operation, digest)
                 if model is None:
                     return cast(T, None)

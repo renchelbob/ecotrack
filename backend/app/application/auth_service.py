@@ -243,7 +243,17 @@ async def refresh_session(
             await connection.execute(
                 "UPDATE auth_refresh_sessions SET revoked_at = now() WHERE id = $1", session["id"]
             )
-            if session["device_fingerprint"] == body.device_fingerprint:
+            google_disabled = (
+                not settings.academic_lab_allow_google_oauth
+                and await connection.fetchval(
+                    "SELECT EXISTS(SELECT 1 FROM user_oauth_identities "
+                    "WHERE user_id = $1 AND provider = 'google')",
+                    user_id,
+                )
+            )
+            if session["device_fingerprint"] != body.device_fingerprint:
+                error = "DEVICE_FINGERPRINT_MISMATCH"
+            elif not google_disabled:
                 return await _issue_session(
                     connection,
                     settings,
@@ -252,6 +262,5 @@ async def refresh_session(
                     peer=peer,
                     user_agent=user_agent,
                 )
-            error = "DEVICE_FINGERPRINT_MISMATCH"
     # Commit revocation before responding with an error.
     raise CatalogException(error)

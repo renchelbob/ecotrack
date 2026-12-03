@@ -22,11 +22,12 @@ from app.api.v1.ledger_shop_models import CartLineInput
 from app.api.v1.map_rso_models import WastePointsBboxResponse
 from app.api.errors import CatalogException
 from app.api.v1.activity_models import SyncDailyStepsRequest
+from app.api.v1.auth_models import UserProfileResponse
 from app.application.activity_service import sync_steps
 from app.application.auth_service import AccessSession, Principal
 from app.application.ledger_shop_service import checkout
 from app.config import Settings
-from app.infrastructure.db.idempotency import purge_expired_receipts
+from app.infrastructure.db.idempotency import purge_expired_receipts, replay_mutation
 from app.infrastructure.db.pool import configure_connection
 from app.infrastructure.db.repositories.user_repo import load_profile, lock_user
 from app.infrastructure.oauth import vk_provider
@@ -325,7 +326,8 @@ def test_profile_replay_preserves_a_newer_change(oauth_client: TestClient) -> No
     assert mismatch.json()["error_code"] == "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
 
 
-def test_profile_receipt_expires_and_is_purged(oauth_client: TestClient) -> None:
+@pytest.mark.parametrize("purge", [False, True])
+def test_profile_receipt_expires_and_is_purged(oauth_client: TestClient, purge: bool) -> None:
     session = exchange(oauth_client)
     key = uuid7()
     headers = {"Authorization": f"Bearer {session['access_token']}", "Idempotency-Key": str(key)}
@@ -350,12 +352,14 @@ def test_profile_receipt_expires_and_is_purged(oauth_client: TestClient) -> None
                 scope,
                 key,
             )
-            assert await purge_expired_receipts(connection, 1000) >= 1
-            assert not await connection.fetchval(
-                "SELECT 1 FROM backend_internal.mutation_receipts WHERE scope = $1 AND key = $2",
-                scope,
-                key,
-            )
+            if purge:
+                assert await purge_expired_receipts(connection, 1000) >= 1
+                assert not await connection.fetchval(
+                    "SELECT 1 FROM backend_internal.mutation_receipts "
+                    "WHERE scope = $1 AND key = $2",
+                    scope,
+                    key,
+                )
         finally:
             await connection.close()
 
@@ -363,6 +367,155 @@ def test_profile_receipt_expires_and_is_purged(oauth_client: TestClient) -> None
     changed = oauth_client.patch(path, headers=headers, json={"display_name": "New name"})
     assert changed.status_code == 200
     assert changed.json()["display_name"] == "New name"
+
+
+def test_expired_receipt_does_not_authorize_replay_before_execution(
+    oauth_client: TestClient,
+) -> None:
+    session = exchange(oauth_client)
+    user_id = UUID(session["user"]["id"])
+    key = uuid7()
+    headers = {"Authorization": f"Bearer {session['access_token']}", "Idempotency-Key": str(key)}
+    payload = {"display_name": "Receipt test"}
+    assert oauth_client.patch("/api/v1/users/me", headers=headers, json=payload).status_code == 200
+
+    async def check() -> None:
+        connection = await asyncpg.connect(os.environ["TEST_DATABASE_URL"])
+        await configure_connection(connection)
+
+        async def authorize() -> None:
+            pytest.fail("Expired receipts must use the execution path's lock order")
+
+        try:
+            async with connection.transaction():
+                await connection.execute(
+                    "UPDATE backend_internal.mutation_receipts "
+                    "SET expires_at = now() - interval '1s' "
+                    "WHERE scope = $1 AND key = $2",
+                    str(user_id),
+                    key,
+                )
+                result = await replay_mutation(
+                    connection,
+                    scope=str(user_id),
+                    key=key,
+                    operation="updateMyProfile",
+                    payload=payload,
+                    execute=lambda: load_profile(connection, user_id),
+                    model=UserProfileResponse,
+                    user_id=user_id,
+                    authorize_replay=authorize,
+                )
+                assert result.id == user_id
+        finally:
+            await connection.close()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("avatar", ["fox_classic", "fox_leaf", "fox_glasses", "fox_crown"])
+def test_profile_accepts_builtin_avatars(oauth_client: TestClient, avatar: str) -> None:
+    session = exchange(oauth_client)
+    bearer = {"Authorization": f"Bearer {session['access_token']}"}
+    response = oauth_client.patch(
+        "/api/v1/users/me",
+        headers={**bearer, "Idempotency-Key": str(uuid7())},
+        json={"avatar_url": avatar},
+    )
+    assert response.status_code == 200
+    assert response.json()["avatar_url"] == avatar
+    assert oauth_client.get("/api/v1/users/me", headers=bearer).json()["avatar_url"] == avatar
+
+
+def test_disabled_google_refresh_commits_revocation(oauth_client: TestClient) -> None:
+    settings = app.state.settings
+    settings.academic_lab_allow_google_oauth = True
+    session = exchange(oauth_client, provider="google")
+    settings.academic_lab_allow_google_oauth = False
+    response = oauth_client.post(
+        "/api/v1/auth/refresh",
+        json={"refresh_token": session["refresh_token"], "device_fingerprint": FINGERPRINT},
+    )
+    assert response.status_code == 401
+    assert response.json()["error_code"] == "REFRESH_TOKEN_EXPIRED_OR_REVOKED"
+
+    async def check() -> None:
+        connection = await asyncpg.connect(os.environ["TEST_DATABASE_URL"])
+        try:
+            sessions = await connection.fetch(
+                "SELECT revoked_at FROM auth_refresh_sessions WHERE user_id = $1",
+                UUID(session["user"]["id"]),
+            )
+            assert len(sessions) == 1
+            assert sessions[0]["revoked_at"] is not None
+        finally:
+            await connection.close()
+
+    asyncio.run(check())
+    settings.academic_lab_allow_google_oauth = True
+    assert (
+        oauth_client.post(
+            "/api/v1/auth/refresh",
+            json={"refresh_token": session["refresh_token"], "device_fingerprint": FINGERPRINT},
+        ).status_code
+        == 401
+    )
+
+
+def test_shop_missing_item_returns_catalog_404(oauth_client: TestClient) -> None:
+    session = exchange(oauth_client)
+    response = oauth_client.post(
+        "/api/v1/shop/orders",
+        headers={
+            "Authorization": f"Bearer {session['access_token']}",
+            "Idempotency-Key": str(uuid7()),
+        },
+        json={"items": [{"shop_item_id": str(uuid4()), "quantity": 1}]},
+    )
+    assert response.status_code == 404
+    assert response.json()["error_code"] == "SHOP_ITEM_NOT_FOUND"
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_step_cap_ignores_only_expired_receipts(oauth_client: TestClient, expired: bool) -> None:
+    session = exchange(oauth_client)
+    key = uuid7()
+    headers = {"Authorization": f"Bearer {session['access_token']}", "Idempotency-Key": str(key)}
+    response = oauth_client.patch(
+        "/api/v1/users/me", headers=headers, json={"display_name": "Step cap test"}
+    )
+    assert response.status_code == 200
+
+    async def check() -> None:
+        connection = await asyncpg.connect(os.environ["TEST_DATABASE_URL"])
+        await configure_connection(connection)
+        user_id = UUID(session["user"]["id"])
+        try:
+            if expired:
+                await connection.execute(
+                    "UPDATE backend_internal.mutation_receipts "
+                    "SET expires_at = now() - interval '1s' "
+                    "WHERE scope = $1 AND key = $2",
+                    str(user_id),
+                    key,
+                )
+        finally:
+            await connection.close()
+
+    asyncio.run(check())
+    response = oauth_client.put(
+        "/api/v1/activity/steps/daily",
+        headers=headers,
+        json={
+            "activity_date": datetime.now(MOSCOW_OFFSET).date().isoformat(),
+            "timezone_offset_minutes": 180,
+            "raw_sensor_steps": 100_001,
+        },
+    )
+    assert response.status_code == (422 if expired else 409)
+    assert response.json()["error_code"] == (
+        "ANTIFRAUD_DAILY_STEP_CAP_EXCEEDED" if expired else "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH"
+    )
 
 
 @pytest.mark.parametrize("freezes", [0, 1])

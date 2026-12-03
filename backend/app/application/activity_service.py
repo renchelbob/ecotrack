@@ -151,7 +151,8 @@ async def sync_steps(
             await claim_in_flight_key(connection, str(user_id), key)
             user = await _activity_user(connection, user_id, session)
             if await connection.fetchval(
-                "SELECT 1 FROM backend_internal.mutation_receipts WHERE scope = $1 AND key = $2",
+                "SELECT 1 FROM backend_internal.mutation_receipts WHERE scope = $1 AND key = $2 "
+                "AND (expires_at IS NULL OR expires_at > clock_timestamp())",
                 str(user_id),
                 key,
             ):

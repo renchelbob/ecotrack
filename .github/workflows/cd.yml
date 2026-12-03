@@ -77,6 +77,9 @@ jobs:
           docker run --rm -d --name ecotrack-staging-smoke --network host \
             -v "$PWD/contracts/error_catalog.json:/app/contracts/error_catalog.json:ro" \
             -e DATABASE_URL=postgresql://ecotrack:staging_smoke_password@127.0.0.1:5432/ecotrack \
+            -e APP_ENV=staging \
+            -e JWT_SECRET_KEY=staging_smoke_jwt_key_for_testing_only_2026 \
+            -e FZ152_DELETION_HMAC_SECRET=staging_smoke_hmac_key_for_testing_only_2026 \
             ghcr.io/renchelbob/ecotrack-api:staging \
             uvicorn app.main:app --host 127.0.0.1 --port 18000
           trap 'docker logs ecotrack-staging-smoke; docker stop ecotrack-staging-smoke' EXIT

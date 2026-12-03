@@ -51,6 +51,7 @@ async def exchange_oauth(
         raise CatalogException("FZ152_CONSENT_REQUIRED")
     if body.provider == "google" and not settings.academic_lab_allow_google_oauth:
         raise CatalogException("OAUTH_PROVIDER_UNAVAILABLE")
+    _validate_oauth_request(body, settings)
     receipt = OAuthExchangeReceipt(
         key, body.model_dump(mode="json", exclude_none=True), signing_key(settings)
     )
@@ -79,7 +80,7 @@ async def exchange_oauth(
         raise
 
 
-async def _exchange_oauth(body: OAuthExchangeRequest, settings: AppSettings) -> OAuthIdentity:
+def _validate_oauth_request(body: OAuthExchangeRequest, settings: AppSettings) -> None:
     redirect = {
         "yandex": settings.yandex_oauth_redirect_uri,
         "vk": settings.vk_oauth_redirect_uri,
@@ -89,6 +90,11 @@ async def _exchange_oauth(body: OAuthExchangeRequest, settings: AppSettings) -> 
         r"[A-Za-z0-9._~\-]{43,128}", body.code_verifier
     ):
         raise CatalogException("OAUTH_PKCE_VERIFICATION_FAILED")
+    if body.provider == "vk" and (body.device_id is None or body.state is None):
+        raise CatalogException("OAUTH_PKCE_VERIFICATION_FAILED")
+
+
+async def _exchange_oauth(body: OAuthExchangeRequest, settings: AppSettings) -> OAuthIdentity:
     if body.provider == "vk":
         if body.device_id is None or body.state is None:
             raise CatalogException("OAUTH_PKCE_VERIFICATION_FAILED")

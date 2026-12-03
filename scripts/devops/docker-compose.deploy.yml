@@ -61,6 +61,9 @@ services:
         required: false
     environment:
       <<: *database-environment
+      APP_ENV: ${APP_ENV:-__DEPLOY_ENV__}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY is required (at least 32 bytes)}
+      FZ152_DELETION_HMAC_SECRET: ${FZ152_DELETION_HMAC_SECRET:?FZ152_DELETION_HMAC_SECRET is required (at least 32 bytes)}
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,${ECOTRACK_BRIDGE_GATEWAY:-__BRIDGE_GATEWAY__}}
     ports:
       - "${API_BIND_HOST:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"

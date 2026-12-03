@@ -1,3 +1,4 @@
+import re
 from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
@@ -159,10 +160,10 @@ class UpdateUserProfileRequest(ContractModel):
     @field_validator("avatar_url")
     @classmethod
     def validate_avatar_url(cls, value: str | None) -> str | None:
-        if value is not None and (
-            not value.startswith("https://") or HttpUrl(value).scheme != "https"
-        ):
-            raise ValueError("Avatar URL must use https://")
+        if value is None or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", value):
+            return value
+        if not value.startswith("https://") or HttpUrl(value).scheme != "https":
+            raise ValueError("Avatar must be a safe identifier or an https:// URL")
         return value
 
     @model_validator(mode="after")
