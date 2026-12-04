@@ -232,8 +232,7 @@ final class FcmPushProvider({
     if (token == null || token.length < 8) {
       return;
     }
-    _lastRegisteredToken = token;
-    await client.post<void>(
+    final res = await client.post<void>(
       '/api/v1/push/tokens',
       data: <String, Object?>{
         'platform': platform,
@@ -242,6 +241,9 @@ final class FcmPushProvider({
       },
       parser: _ignoreVoidResponse,
     );
+    if (res.isOk) {
+      _lastRegisteredToken = token;
+    }
   }
 
   @override

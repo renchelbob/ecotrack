@@ -164,6 +164,7 @@ final class _EcoTrackAppState()
   final List<({GoRouter router, AuthRouterListenable listenable})>
   _retiredRouters = <({GoRouter router, AuthRouterListenable listenable})>[];
   StreamSubscription<String>? _deepLinkSub;
+  StreamSubscription<String>? _tokenRefreshSub;
   StreamSubscription<AuthState>? _authStateSub;
   bool _isCheckingGateSession = false;
   bool _pendingEpochReset = false;
@@ -223,6 +224,12 @@ final class _EcoTrackAppState()
       }
     });
 
+    _tokenRefreshSub = deps.pushProvider.onTokenRefresh.listen((_) {
+      if (_authBloc.state is AuthAuthenticated) {
+        unawaited(_syncPushTokenBestEffort(deps));
+      }
+    });
+
     if (_ownsAuthBloc) {
       _authBloc.add(const AuthSessionChecked());
     }
@@ -257,7 +264,17 @@ final class _EcoTrackAppState()
     deps.outboxDispatcher.resumeQueue();
     deps.outboxDispatcher.startWorker();
     deps.stepSensorBridge.startLivePedometer();
+    unawaited(_syncPushTokenBestEffort(deps));
     return Future<void>.value();
+  }
+
+  Future<void> _syncPushTokenBestEffort(AppDependencies deps) async {
+    try {
+      final deviceId = await deps.tokenStore.getOrCreateDeviceFingerprint();
+      await deps.pushProvider.registerCurrentToken(deviceId: deviceId);
+    } on Exception {
+      return;
+    }
   }
 
   Future<void> _onSessionPaused(AppDependencies deps) async {
@@ -379,6 +396,7 @@ final class _EcoTrackAppState()
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_deepLinkSub?.cancel());
+    unawaited(_tokenRefreshSub?.cancel());
     unawaited(_authStateSub?.cancel());
     unawaited(_syncStatusCubit.close());
     _disposeRetiredRouters();

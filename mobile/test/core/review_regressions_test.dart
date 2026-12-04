@@ -334,6 +334,8 @@ final class _FakeShopRepo() implements ShopRepository {
 }
 
 final class _FakePushProvider() implements PushProvider {
+  int registerCalls = 0;
+
   @override
   Future<void> dispose() async {
     return;
@@ -362,6 +364,7 @@ final class _FakePushProvider() implements PushProvider {
     required String deviceId,
     String platform = 'fcm_android',
   }) async {
+    registerCalls += 1;
     return;
   }
 
@@ -1917,6 +1920,78 @@ void main() {
         await bloc.stream.firstWhere((s) => s is AuthUnauthenticated);
         expect(sessionClearedCount, equals(1));
         expect(await tokenStore.getAccessToken(), isNull);
+      });
+
+      test('Google login defers push token registration until formal phone gate clears', () async {
+        SharedPreferences.setMockInitialValues(<String, Object>{
+          'ecotrack_onboarding_seen': true,
+        });
+        final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:8000'))
+          ..httpClientAdapter = _FakeAdapter((options) async {
+            if (options.path.contains('/auth/oauth/exchange')) {
+              final user = _testUserProfile().toJson()
+                ..['auth_provider'] = 'google'
+                ..['requires_formal_phone'] = true
+                ..['formal_phone_e164'] = null;
+              return _jsonResponseBody(200, <String, Object?>{
+                'access_token': 'acc-google',
+                'refresh_token': 'ref-google-123456789012345678901234567890',
+                'token_type': 'Bearer',
+                'expires_in_seconds': 3600,
+                'user': user,
+                'is_foreign_provider_lab_mode': true,
+              });
+            }
+            if (options.path.contains('/auth/google-phone')) {
+              final user = _testUserProfile().toJson()
+                ..['auth_provider'] = 'google'
+                ..['requires_formal_phone'] = false
+                ..['formal_phone_e164'] = '+79123456789';
+              return _jsonResponseBody(200, user);
+            }
+            return _jsonResponseBody(204, <String, Object?>{});
+          });
+        final tokenStore = InMemoryTokenStore();
+        final profileRepo = _FakeProfileRepo();
+        final push = _FakePushProvider();
+        addTearDown(profileRepo.close);
+
+        final authRepo = AuthRepositoryImpl(
+          DioClient(tokenStore: tokenStore, dio: dio),
+          tokenStore,
+          profileRepo,
+          OAuthPkceClient(
+            overrideAuthorizer: (provider) async => Ok(
+              OAuthPkcePayload(
+                provider: provider,
+                authorizationCode: 'code-123',
+                codeVerifier: 'verifier-123',
+                redirectUri: 'com.googleusercontent.apps.test:/oauth2redirect',
+                state: 'state-123',
+              ),
+            ),
+          ),
+          push,
+        );
+        addTearDown(authRepo.dispose);
+
+        const consent = ConsentScopeObject(
+          personalData152fz: true,
+          healthStepsSensor: true,
+          backgroundGeolocation: false,
+        );
+        final loginRes = await authRepo.signInWithOAuth(
+          provider: AuthProviderType.google,
+          consentScope: consent,
+        );
+        expect(loginRes.isOk, isTrue);
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        expect(push.registerCalls, equals(0));
+
+        final phoneRes = await authRepo.submitGoogleFormalPhone('+79123456789');
+        expect(phoneRes.isOk, isTrue);
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        expect(push.registerCalls, equals(1));
       });
     },
   );

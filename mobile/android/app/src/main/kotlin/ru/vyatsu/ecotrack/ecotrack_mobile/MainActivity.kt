@@ -34,9 +34,16 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        handleOAuthCallbackIntent(intent)
+        val handledAsOAuth = handleOAuthCallbackIntent(intent) || isOAuthCallbackIntent(intent)
+        val forwardedIntent = if (handledAsOAuth) {
+            Intent(intent).apply {
+                data = null
+            }
+        } else {
+            intent
+        }
+        super.onNewIntent(forwardedIntent)
+        setIntent(forwardedIntent)
     }
 
     override fun onPause() {
@@ -119,11 +126,26 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
-    private fun handleOAuthCallbackIntent(intent: Intent?) {
-        val data = intent?.data ?: return
-        val pending = pendingOAuthResult ?: return
-        val expectedRaw = pendingExpectedRedirectUri ?: return
-        val expectedState = pendingExpectedState ?: return
+    private fun isOAuthCallbackIntent(intent: Intent?): Boolean {
+        val data = intent?.data ?: return false
+        val scheme = data.scheme ?: return false
+        if (scheme.startsWith("com.googleusercontent.apps.", ignoreCase = true)) {
+            return true
+        }
+        if (scheme.equals("ecotrack", ignoreCase = true) &&
+            (data.host ?: "").equals("auth", ignoreCase = true) &&
+            (data.path ?: "").trim('/').equals("callback", ignoreCase = true)
+        ) {
+            return true
+        }
+        return false
+    }
+
+    private fun handleOAuthCallbackIntent(intent: Intent?): Boolean {
+        val data = intent?.data ?: return false
+        val pending = pendingOAuthResult ?: return false
+        val expectedRaw = pendingExpectedRedirectUri ?: return false
+        val expectedState = pendingExpectedState ?: return false
 
         val expectedUri = Uri.parse(expectedRaw)
         val schemeMatches = data.scheme.equals(expectedUri.scheme, ignoreCase = true)
@@ -131,7 +153,7 @@ class MainActivity : FlutterFragmentActivity() {
         val dataPath = (data.path ?: "").trim('/')
         val expectedPath = (expectedUri.path ?: "").trim('/')
         if (!schemeMatches || !hostMatches || dataPath != expectedPath) {
-            return
+            return false
         }
 
         clearPendingOAuth()
@@ -143,19 +165,19 @@ class MainActivity : FlutterFragmentActivity() {
             } else {
                 pending.error("OAUTH_PROVIDER_ERROR", errorParam, null)
             }
-            return
+            return true
         }
 
         val returnedState = data.getQueryParameter("state")
         if (returnedState.isNullOrEmpty() || returnedState != expectedState) {
             pending.error("OAUTH_STATE_MISMATCH", "OAuth state mismatch", null)
-            return
+            return true
         }
 
         val code = data.getQueryParameter("code")
         if (code.isNullOrEmpty()) {
             pending.error("OAUTH_PKCE_VERIFICATION_FAILED", "Missing authorization code", null)
-            return
+            return true
         }
 
         val deviceId = data.getQueryParameter("device_id")
@@ -166,6 +188,7 @@ class MainActivity : FlutterFragmentActivity() {
                 "device_id" to (deviceId ?: "")
             )
         )
+        return true
     }
 
     private fun clearPendingOAuth() {

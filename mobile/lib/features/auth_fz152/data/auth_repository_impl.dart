@@ -178,7 +178,9 @@ final class AuthRepositoryImpl(
         isForeignLabMode: value.isForeignProviderLabMode,
       );
       await markOnboardingStepSeen();
-      unawaited(_registerPushTokenBestEffort(fingerprint));
+      if (!value.user.requiresFormalPhone && value.user.is152fzConsentActive) {
+        unawaited(_registerPushTokenBestEffort(fingerprint));
+      }
       return Ok(value);
     }
     return exchangeRes;
@@ -211,6 +213,10 @@ final class AuthRepositoryImpl(
         authProvider: cached?.authProvider ?? .google,
         isForeignLabMode: true,
       );
+      if (!value.requiresFormalPhone && value.is152fzConsentActive) {
+        final fingerprint = await _tokenStore.getOrCreateDeviceFingerprint();
+        unawaited(_registerPushTokenBestEffort(fingerprint));
+      }
     }
     return result;
   }
@@ -239,9 +245,12 @@ final class AuthRepositoryImpl(
       parser: (data) => _parseOrThrow(data, ConsentJournalEntry.fromJson),
     );
     if (result case Ok()) {
-      await _profileRepo.updateLocalConsentActive(
-        isActive: action != 'revoked' && scope.personalData152fz,
-      );
+      final consentGranted = action != 'revoked' && scope.personalData152fz;
+      await _profileRepo.updateLocalConsentActive(isActive: consentGranted);
+      if (consentGranted) {
+        final fingerprint = await _tokenStore.getOrCreateDeviceFingerprint();
+        unawaited(_registerPushTokenBestEffort(fingerprint));
+      }
     }
     return result;
   }
