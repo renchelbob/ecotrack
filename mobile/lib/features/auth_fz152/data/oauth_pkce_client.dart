@@ -133,11 +133,32 @@ final class OAuthPkceClient({
 
   FlutterAppAuth get _effectiveAppAuth => appAuth ?? const FlutterAppAuth();
 
-  static String redirectUriFor(AuthProviderType provider) => switch (provider) {
-    .google => _googleRedirectUri,
+  static String redirectUriFor(
+    AuthProviderType provider, {
+    String? clientIdOverride,
+  }) => switch (provider) {
+    .google => _resolveGoogleRedirectUri(clientIdOverride ?? _googleClientId),
     .yandex => _yandexRedirectUri,
     .vk => _vkRedirectUri,
   };
+
+  static String _resolveGoogleRedirectUri(String clientId) {
+    final trimmedOverride = _googleRedirectUri.trim();
+    if (trimmedOverride.isNotEmpty && trimmedOverride != redirectUri) {
+      return trimmedOverride;
+    }
+    const suffix = '.apps.googleusercontent.com';
+    final trimmedClient = clientId.trim();
+    if (trimmedClient.endsWith(suffix) &&
+        trimmedClient.length > suffix.length) {
+      final prefix = trimmedClient.substring(
+        0,
+        trimmedClient.length - suffix.length,
+      );
+      return 'com.googleusercontent.apps.$prefix:/oauth2redirect';
+    }
+    return redirectUri;
+  }
 
   static bool isClientConfiguredFor(AuthProviderType provider) {
     final clientId = configFor(provider).clientId.trim();
@@ -217,7 +238,10 @@ final class OAuthPkceClient({
             scopes: baseCfg.scopes,
           )
         : baseCfg;
-    final effectiveRedirect = redirectUriFor(provider);
+    final effectiveRedirect = redirectUriFor(
+      provider,
+      clientIdOverride: cfg.clientId,
+    );
     final injectedAppAuth = appAuth;
     if (injectedAppAuth != null) {
       return await _authorizeWithAppAuth(

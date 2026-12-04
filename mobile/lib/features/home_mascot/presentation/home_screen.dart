@@ -1,14 +1,18 @@
 import 'package:ecotrack_mobile/core/error/eco_error_banner_presenter.dart';
 import 'package:ecotrack_mobile/core/theme/eco_colors.dart';
+import 'package:ecotrack_mobile/core/theme/eco_theme.dart';
 import 'package:ecotrack_mobile/core/theme/eco_typography.dart';
+import 'package:ecotrack_mobile/core/utils/eco_formatters.dart';
+import 'package:ecotrack_mobile/core/widgets/eco_points_text.dart';
+import 'package:ecotrack_mobile/core/widgets/eco_shimmer.dart';
 import 'package:ecotrack_mobile/features/home_mascot/domain/home_models.dart';
 import 'package:ecotrack_mobile/features/home_mascot/presentation/home_cubit.dart';
 import 'package:ecotrack_mobile/features/home_mascot/presentation/widgets/fox_mascot_widget.dart';
 import 'package:ecotrack_mobile/features/profile_social/domain/profile_models.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 final class const HomeScreen({super.key}) extends StatefulWidget {
   @override
@@ -47,39 +51,50 @@ final class _HomeScreenState() extends State<HomeScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => BlocListener<HomeCubit, HomeState>(
-    listenWhen: (previous, current) {
-      if (current is! HomeReady || current.bannerError == null) {
-        return false;
-      }
-      if (previous is HomeReady) {
-        return previous.bannerError != current.bannerError;
-      }
-      return true;
-    },
-    listener: (context, state) {
-      if (state case HomeReady(:final bannerError?)) {
-        EcoErrorBannerPresenter.show(context, bannerError);
-      }
-    },
-    child: Scaffold(
-      backgroundColor: EcoColors.surfacePrimary,
-      body: BlocBuilder<HomeCubit, HomeState>(
-        builder: (context, state) => switch (state) {
-          HomeLoading() => const _HomeSkeletonView(),
-          HomeReady() => _HomeReadyBody(
-            ready: state,
-            activityExpanded: _activityExpanded,
-            co2Expanded: _co2Expanded,
-            onToggleActivity: () =>
-                setState(() => _activityExpanded = !_activityExpanded),
-            onToggleCo2: () => setState(() => _co2Expanded = !_co2Expanded),
-            onOpenLedger: () => _openLedger(context, state.profile),
+  Widget build(BuildContext context) {
+    final disableAnimations =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    return BlocListener<HomeCubit, HomeState>(
+      listenWhen: (previous, current) {
+        if (current is! HomeReady || current.bannerError == null) {
+          return false;
+        }
+        if (previous is HomeReady) {
+          return previous.bannerError != current.bannerError;
+        }
+        return true;
+      },
+      listener: (context, state) {
+        if (state case HomeReady(:final bannerError?)) {
+          EcoErrorBannerPresenter.show(context, bannerError);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: EcoColors.canvas,
+        body: BlocBuilder<HomeCubit, HomeState>(
+          builder: (context, state) => AnimatedSwitcher(
+            duration: disableAnimations
+                ? Duration.zero
+                : EcoTheme.motionDuration,
+            switchInCurve: EcoTheme.motionCurve,
+            child: switch (state) {
+              HomeLoading() => const _HomeSkeletonView(key: ValueKey('load')),
+              HomeReady() => _HomeReadyBody(
+                key: const ValueKey('ready'),
+                ready: state,
+                activityExpanded: _activityExpanded,
+                co2Expanded: _co2Expanded,
+                onToggleActivity: () =>
+                    setState(() => _activityExpanded = !_activityExpanded),
+                onToggleCo2: () => setState(() => _co2Expanded = !_co2Expanded),
+                onOpenLedger: () => _openLedger(context, state.profile),
+              ),
+            },
           ),
-        },
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 final class const _HomeReadyBody({
@@ -89,13 +104,15 @@ final class const _HomeReadyBody({
   required final VoidCallback onToggleActivity,
   required final VoidCallback onToggleCo2,
   required final VoidCallback onOpenLedger,
+  super.key,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
+    final stage = EcoStageTheme.stageOf(context);
     final snapshot = ready.mascotSnapshot;
     final metrics = ready.todayMetrics;
     return RefreshIndicator(
-      color: EcoColors.inkPrimary,
+      color: stage.primary,
       backgroundColor: EcoColors.surfacePrimary,
       onRefresh: () => context.read<HomeCubit>().refreshSensors(),
       child: ListView(
@@ -108,7 +125,7 @@ final class const _HomeReadyBody({
             onOpenLedger: onOpenLedger,
           ),
           Padding(
-            padding: const .symmetric(horizontal: 16),
+            padding: const .fromLTRB(16, 8, 16, 112),
             child: Column(
               crossAxisAlignment: .stretch,
               children: [
@@ -119,7 +136,7 @@ final class const _HomeReadyBody({
                   ),
                   const SizedBox(height: 16),
                 ],
-                const Text('Сегодня', style: EcoTypography.headlineLarge),
+                const Text('Сегодня', style: EcoTypography.headline),
                 const SizedBox(height: 12),
                 _ActivityTodayCard(
                   metrics: metrics,
@@ -132,11 +149,11 @@ final class const _HomeReadyBody({
                   expanded: co2Expanded,
                   onToggle: onToggleCo2,
                 ),
+                const SizedBox(height: 20),
+                const _AddRouteCtaButton(),
               ],
             ),
           ),
-          const SizedBox(height: 16),
-          const _BottomArchCtaSection(),
         ],
       ),
     );
@@ -149,49 +166,60 @@ final class const _MascotHeroStage({
   required final VoidCallback onOpenLedger,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: const BoxDecoration(
-      gradient: LinearGradient(
-        begin: .topCenter,
-        end: .bottomCenter,
-        colors: [
-          Color(0xFFB5B5B5),
-          Color(0xFFEAEAEA),
-          EcoColors.surfacePrimary,
-        ],
-        stops: [0.0, 0.62, 1.0],
-      ),
-    ),
-    child: SafeArea(
-      bottom: false,
-      child: Padding(
-        padding: const .fromLTRB(16, 10, 16, 14),
-        child: Column(
-          children: [
-            _HomeTopBar(profile: profile, onOpenLedger: onOpenLedger),
-            const SizedBox(height: 8),
-            FoxMascotWidget(
-              mood: snapshot.mood,
-              size: const Size(216, 216),
-              equippedAccessoryCode: snapshot.equippedAccessoryCode,
-              isPointerSquinting: snapshot.isPointerSquinting,
-              onSquintingChanged: (down) =>
-                  context.read<HomeCubit>().setPointerSquinting(down),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              snapshot.statusCaptionRu,
-              textAlign: .center,
-              style: EcoTypography.bodyMedium.copyWith(
-                color: EcoColors.inkPrimary,
-                fontWeight: .w500,
-              ),
-            ),
-          ],
+  Widget build(BuildContext context) {
+    final stage = EcoStageTheme.stageOf(context);
+    final disableAnimations =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final backdropColor = stage.heroBackdropForDailyProgress(
+      snapshot.dailyGoalProgressRatio,
+    );
+
+    return AnimatedContainer(
+      duration: disableAnimations ? Duration.zero : EcoTheme.motionDuration,
+      curve: EcoTheme.motionCurve,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: .topCenter,
+          end: .bottomCenter,
+          colors: [backdropColor, EcoColors.canvas],
+          stops: const [0.72, 1.0],
         ),
       ),
-    ),
-  );
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const .fromLTRB(16, 10, 16, 16),
+          child: Column(
+            children: [
+              _HomeTopBar(profile: profile, onOpenLedger: onOpenLedger),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 224,
+                child: Center(
+                  child: FoxMascotWidget(
+                    mood: snapshot.mood,
+                    size: const Size(216, 216),
+                    equippedAccessoryCode: snapshot.equippedAccessoryCode,
+                    isPointerSquinting: snapshot.isPointerSquinting,
+                    onSquintingChanged: (down) =>
+                        context.read<HomeCubit>().setPointerSquinting(down),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                snapshot.statusCaptionRu,
+                textAlign: .center,
+                style: EcoTypography.bodyStrong.copyWith(
+                  color: EcoColors.inkPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 final class const _HomeTopBar({
@@ -217,47 +245,47 @@ final class const _BalancePill({
   required final VoidCallback onTap,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => ConstrainedBox(
-    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-    child: Material(
-      color: EcoColors.surfaceCard,
-      borderRadius: const .all(.circular(999)),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: const .all(.circular(999)),
-        child: Padding(
-          padding: const .fromLTRB(6, 6, 14, 6),
-          child: Row(
-            mainAxisSize: .min,
-            children: [
-              const DecoratedBox(
-                decoration: BoxDecoration(
-                  color: EcoColors.borderMuted,
-                  shape: .circle,
+  Widget build(BuildContext context) {
+    final stage = EcoStageTheme.stageOf(context);
+    return Semantics(
+      button: true,
+      label:
+          'Баланс: ${EcoFormatters.formatInt(pointsBalance)} эко-баллов. Открыть историю баллов',
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        child: Center(
+          heightFactor: 1,
+          child: Material(
+            color: EcoColors.surfacePrimary,
+            borderRadius: const .all(.circular(999)),
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: const .all(.circular(999)),
+              child: DecoratedBox(
+                decoration: const BoxDecoration(
+                  borderRadius: .all(.circular(999)),
+                  border: .fromBorderSide(
+                    BorderSide(color: EcoColors.borderHairline),
+                  ),
                 ),
-                child: SizedBox(
-                  width: 34,
-                  height: 34,
-                  child: Center(
-                    child: Icon(
-                      LucideIcons.star,
-                      size: 18,
-                      color: EcoColors.surfacePrimary,
+                child: Padding(
+                  padding: const .symmetric(horizontal: 14, vertical: 10),
+                  child: ExcludeSemantics(
+                    child: EcoPointsText(
+                      amount: pointsBalance,
+                      glyphSize: 16,
+                      glyphColor: stage.primary,
+                      style: EcoTypography.sectionTitle,
                     ),
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              Text(
-                '$pointsBalance',
-                style: EcoTypography.titleMedium.copyWith(fontSize: 16),
-              ),
-            ],
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 final class const _StreakPill({
@@ -265,32 +293,47 @@ final class const _StreakPill({
   required final int freezeCount,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: EcoColors.surfaceSubtle,
-      borderRadius: const .all(.circular(999)),
-      border: .all(color: EcoColors.borderMuted, width: 1.5),
-    ),
-    child: Padding(
-      padding: const .symmetric(horizontal: 12, vertical: 8),
-      child: Row(
-        mainAxisSize: .min,
-        children: [
-          Text(
-            '🔥 $streakDays дн.',
-            style: EcoTypography.bodyMedium.copyWith(fontWeight: .w700),
-          ),
-          if (freezeCount > 0) ...[
-            const SizedBox(width: 8),
-            Text(
-              '❄ $freezeCount',
-              style: EcoTypography.bodyMedium.copyWith(fontWeight: .w700),
-            ),
-          ],
-        ],
+  Widget build(BuildContext context) {
+    final stage = EcoStageTheme.stageOf(context);
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: EcoColors.surfacePrimary,
+        borderRadius: .all(.circular(999)),
+        border: .fromBorderSide(BorderSide(color: EcoColors.borderHairline)),
       ),
-    ),
-  );
+      child: Padding(
+        padding: const .symmetric(horizontal: 12, vertical: 9),
+        child: Row(
+          mainAxisSize: .min,
+          children: [
+            Icon(
+              PhosphorIconsFill.flame,
+              size: 16,
+              color: streakDays > 0 ? stage.primary : EcoColors.inkTertiary,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              '${EcoFormatters.formatInt(streakDays)}${EcoFormatters.nbsp}дн.',
+              style: EcoTypography.bodyStrong.copyWith(fontSize: 14),
+            ),
+            if (freezeCount > 0) ...[
+              const SizedBox(width: 8),
+              const Icon(
+                PhosphorIconsRegular.snowflake,
+                size: 15,
+                color: EcoColors.info,
+              ),
+              const SizedBox(width: 3),
+              Text(
+                EcoFormatters.formatInt(freezeCount),
+                style: EcoTypography.bodyStrong.copyWith(fontSize: 14),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 final class const _ProfileAvatarButton({required final VoidCallback onTap})
@@ -299,20 +342,25 @@ final class const _ProfileAvatarButton({required final VoidCallback onTap})
   Widget build(BuildContext context) => Semantics(
     button: true,
     label: 'Профиль',
-    child: SizedBox(
-      width: 48,
-      height: 48,
-      child: Material(
-        color: EcoColors.surfaceCard,
-        shape: const CircleBorder(),
-        child: InkWell(
-          onTap: onTap,
-          customBorder: const CircleBorder(),
-          child: const Center(
-            child: Icon(
-              LucideIcons.user,
-              size: 22,
-              color: EcoColors.inkSecondary,
+    child: Tooltip(
+      message: 'Профиль',
+      child: SizedBox(
+        width: 48,
+        height: 48,
+        child: Material(
+          color: EcoColors.surfacePrimary,
+          shape: const CircleBorder(
+            side: BorderSide(color: EcoColors.borderHairline),
+          ),
+          child: InkWell(
+            onTap: onTap,
+            customBorder: const CircleBorder(),
+            child: const Center(
+              child: Icon(
+                PhosphorIconsRegular.user,
+                size: 21,
+                color: EcoColors.inkPrimary,
+              ),
             ),
           ),
         ),
@@ -326,15 +374,13 @@ final class const _EmptyDayPromptCard({
   required final VoidCallback onRefresh,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => CustomPaint(
-    painter: const _DashedRoundedRectPainter(
-      color: EcoColors.borderMuted,
-      radius: 20,
-    ),
-    child: DecoratedBox(
+  Widget build(BuildContext context) {
+    final stage = EcoStageTheme.stageOf(context);
+    return DecoratedBox(
       decoration: const BoxDecoration(
-        color: EcoColors.surfaceSubtle,
-        borderRadius: .all(.circular(20)),
+        color: EcoColors.surfacePrimary,
+        borderRadius: .all(.circular(16)),
+        border: .fromBorderSide(BorderSide(color: EcoColors.borderHairline)),
       ),
       child: Padding(
         padding: const .all(16),
@@ -343,67 +389,41 @@ final class const _EmptyDayPromptCard({
           children: [
             const Text(
               'Сегодня шагов пока нет',
-              style: EcoTypography.titleMedium,
+              style: EcoTypography.sectionTitle,
             ),
             const SizedBox(height: 6),
             Text(
               'Прогуляйтесь со смартфоном в кармане. Шаги синхронизируются автоматически с датчиков устройства.',
-              style: EcoTypography.bodyMedium.copyWith(
-                color: EcoColors.inkSecondary,
-              ),
+              style: EcoTypography.body.copyWith(color: EcoColors.inkSecondary),
             ),
             const SizedBox(height: 12),
             OutlinedButton.icon(
               onPressed: isRefreshing ? null : onRefresh,
+              style: OutlinedButton.styleFrom(
+                backgroundColor: EcoColors.surfaceMuted,
+                foregroundColor: EcoColors.inkPrimary,
+                side: .none,
+                shape: const RoundedRectangleBorder(
+                  borderRadius: .all(.circular(12)),
+                ),
+              ),
               icon: isRefreshing
-                  ? const SizedBox(
+                  ? SizedBox(
                       width: 16,
                       height: 16,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: EcoColors.inkPrimary,
+                        color: stage.primary,
                       ),
                     )
-                  : const Icon(LucideIcons.refreshCw, size: 16),
+                  : const Icon(PhosphorIconsRegular.arrowsClockwise, size: 16),
               label: const Text('Обновить датчики сейчас'),
             ),
           ],
         ),
       ),
-    ),
-  );
-}
-
-final class const _DashedRoundedRectPainter({
-  required final Color color,
-  required final double radius,
-}) extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = .stroke
-      ..strokeWidth = 1.5;
-    final rrect = RRect.fromRectAndRadius(
-      Offset.zero & size,
-      Radius.circular(radius),
     );
-    final path = Path()..addRRect(rrect);
-    const dashLen = 7.0;
-    const gapLen = 5.0;
-    for (final metric in path.computeMetrics()) {
-      var distance = 0.0;
-      while (distance < metric.length) {
-        final next = (distance + dashLen).clamp(0.0, metric.length);
-        canvas.drawPath(metric.extractPath(distance, next), paint);
-        distance += dashLen + gapLen;
-      }
-    }
   }
-
-  @override
-  bool shouldRepaint(covariant _DashedRoundedRectPainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.radius != radius;
 }
 
 final class const _ActivityTodayCard({
@@ -412,7 +432,7 @@ final class const _ActivityTodayCard({
   required final VoidCallback onToggle,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => _CollapsibleWireframeCard(
+  Widget build(BuildContext context) => _CollapsibleHomeCard(
     expanded: expanded,
     onToggle: onToggle,
     header: _ActivityCardHeader(metrics: metrics, expanded: expanded),
@@ -425,102 +445,124 @@ final class const _ActivityCardHeader({
   required final bool expanded,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: .start,
-    children: [
-      Row(
-        mainAxisAlignment: .spaceBetween,
-        children: [
-          const Expanded(
-            child: Text('Активность сегодня', style: EcoTypography.titleMedium),
-          ),
-          _ExpandCornerBadge(expanded: expanded),
-        ],
-      ),
-      const SizedBox(height: 10),
-      Row(
-        crossAxisAlignment: .end,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: .start,
-              children: [
-                Row(
-                  crossAxisAlignment: .baseline,
-                  textBaseline: .alphabetic,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        '${metrics.validatedSteps}',
-                        style: EcoTypography.displayHero,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      '/ ${metrics.dailyStepGoal} шагов',
-                      style: EcoTypography.bodyMedium,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '+${metrics.pointsAwardedForDay} ★',
-                  style: EcoTypography.labelSmall.copyWith(
-                    color: EcoColors.inkPrimary,
-                  ),
-                ),
-              ],
+  Widget build(BuildContext context) {
+    final stage = EcoStageTheme.stageOf(context);
+    return Column(
+      crossAxisAlignment: .start,
+      children: [
+        Row(
+          mainAxisAlignment: .spaceBetween,
+          children: [
+            const Expanded(
+              child: Text(
+                'Активность сегодня',
+                style: EcoTypography.sectionTitle,
+              ),
             ),
-          ),
-          const _WireframeMetricPillIcon(icon: LucideIcons.footprints),
-        ],
-      ),
-    ],
-  );
+            _ExpandCornerBadge(expanded: expanded),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          crossAxisAlignment: .end,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: .start,
+                children: [
+                  Row(
+                    crossAxisAlignment: .baseline,
+                    textBaseline: .alphabetic,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          EcoFormatters.formatInt(metrics.validatedSteps),
+                          style: EcoTypography.displayHero,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          '/ ${EcoFormatters.formatStepsLabel(metrics.dailyStepGoal)}',
+                          style: EcoTypography.caption,
+                          overflow: .ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  EcoPointsText(
+                    amount: metrics.pointsAwardedForDay,
+                    showPlus: true,
+                    glyphSize: 14,
+                    glyphColor: stage.primary,
+                    style: EcoTypography.caption.copyWith(
+                      color: stage.primary,
+                      fontWeight: .w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            _MetricStageIconBadge(
+              icon: PhosphorIconsRegular.footprints,
+              stage: stage,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 }
 
 final class const _ActivityCardExpanded({
   required final TodayCardMetrics metrics,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: .stretch,
-    children: [
-      const SizedBox(height: 14),
-      ClipRRect(
-        borderRadius: const .all(.circular(999)),
-        child: LinearProgressIndicator(
-          value: metrics.stepGoalProgress,
-          minHeight: 8,
-          backgroundColor: EcoColors.surfaceSubtle,
-          valueColor: const AlwaysStoppedAnimation<Color>(EcoColors.inkPrimary),
+  Widget build(BuildContext context) {
+    final stage = EcoStageTheme.stageOf(context);
+    return Column(
+      crossAxisAlignment: .stretch,
+      children: [
+        const SizedBox(height: 14),
+        ClipRRect(
+          borderRadius: const .all(.circular(999)),
+          child: LinearProgressIndicator(
+            value: metrics.stepGoalProgress,
+            minHeight: 8,
+            backgroundColor: EcoColors.surfaceMuted,
+            valueColor: AlwaysStoppedAnimation<Color>(stage.primary),
+          ),
         ),
-      ),
-      const SizedBox(height: 12),
-      Row(
-        children: [
-          Expanded(
-            child: _SmallMetricCol(
-              label: 'Дистанция',
-              value: '${metrics.totalStepDistanceKm.toStringAsFixed(2)} км',
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            Expanded(
+              child: _SmallMetricCol(
+                label: 'Дистанция',
+                value:
+                    '${EcoFormatters.formatDecimal(metrics.totalStepDistanceKm, decimals: 2)}${EcoFormatters.nbsp}км',
+              ),
             ),
-          ),
-          Expanded(
-            child: _SmallMetricCol(
-              label: 'Калории',
-              value: '${metrics.estimatedKcal} ккал',
+            Expanded(
+              child: _SmallMetricCol(
+                label: 'Калории',
+                value:
+                    '${EcoFormatters.formatInt(metrics.estimatedKcal)}${EcoFormatters.nbsp}ккал',
+              ),
             ),
-          ),
-          Expanded(
-            child: _SmallMetricCol(
-              label: 'Длина шага',
-              value: '${metrics.strideLengthCm} см',
+            Expanded(
+              child: _SmallMetricCol(
+                label: 'Длина шага',
+                value:
+                    '${EcoFormatters.formatInt(metrics.strideLengthCm)}${EcoFormatters.nbsp}см',
+              ),
             ),
-          ),
-        ],
-      ),
-    ],
-  );
+          ],
+        ),
+      ],
+    );
+  }
 }
 
 final class const _Co2TodayCard({
@@ -529,7 +571,7 @@ final class const _Co2TodayCard({
   required final VoidCallback onToggle,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => _CollapsibleWireframeCard(
+  Widget build(BuildContext context) => _CollapsibleHomeCard(
     expanded: expanded,
     onToggle: onToggle,
     header: _Co2CardHeader(metrics: metrics, expanded: expanded),
@@ -542,170 +584,215 @@ final class const _Co2CardHeader({
   required final bool expanded,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: .start,
-    children: [
-      Row(
-        mainAxisAlignment: .spaceBetween,
-        children: [
-          const Expanded(
-            child: Text(
-              'Экономия CO₂ сегодня',
-              style: EcoTypography.titleMedium,
+  Widget build(BuildContext context) {
+    final stage = EcoStageTheme.stageOf(context);
+    return Column(
+      crossAxisAlignment: .start,
+      children: [
+        Row(
+          mainAxisAlignment: .spaceBetween,
+          children: [
+            const Expanded(
+              child: Text(
+                'Экономия CO₂ сегодня',
+                style: EcoTypography.sectionTitle,
+              ),
             ),
-          ),
-          _ExpandCornerBadge(expanded: expanded),
-        ],
-      ),
-      const SizedBox(height: 10),
-      Row(
-        crossAxisAlignment: .end,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: .start,
-              children: [
-                Row(
-                  crossAxisAlignment: .baseline,
-                  textBaseline: .alphabetic,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        '${metrics.totalCo2SavedGrams}',
-                        style: EcoTypography.displayHero,
+            _ExpandCornerBadge(expanded: expanded),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          crossAxisAlignment: .end,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: .start,
+                children: [
+                  Row(
+                    crossAxisAlignment: .baseline,
+                    textBaseline: .alphabetic,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          EcoFormatters.formatInt(metrics.totalCo2SavedGrams),
+                          style: EcoTypography.displayHero,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      '/ ${metrics.dailyCo2GoalGrams} г CO₂',
-                      style: EcoTypography.bodyMedium,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                _CalculationModeBadge(
-                  isAutoCalculated: metrics.isAutoCalculated,
-                ),
-              ],
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          '/ ${EcoFormatters.formatCo2Grams(metrics.dailyCo2GoalGrams)}',
+                          style: EcoTypography.caption,
+                          overflow: .ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  _CalculationModeBadge(
+                    isAutoCalculated: metrics.isAutoCalculated,
+                  ),
+                ],
+              ),
             ),
-          ),
-          const _WireframeMetricPillIcon(icon: LucideIcons.leaf),
-        ],
-      ),
-    ],
-  );
+            _MetricStageIconBadge(
+              icon: PhosphorIconsRegular.leaf,
+              stage: stage,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 }
 
 final class const _Co2CardExpanded({required final TodayCardMetrics metrics})
     extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: .stretch,
-    children: [
-      const SizedBox(height: 14),
-      Text(
-        'Размечено по маршруту GPS: ${metrics.allocatedCo2SavedGrams} г (${metrics.allocatedGpsDistanceM.round()} м)',
-        style: EcoTypography.bodyMedium,
-      ),
-      const SizedBox(height: 6),
-      Text(
-        'Базовый авторасчёт по остатку шагов: ${metrics.autoDefaultCo2SavedGrams} г (${metrics.unallocatedStepDistanceM.round()} м)',
-        style: EcoTypography.bodyMedium.copyWith(color: EcoColors.inkSecondary),
-      ),
-      const SizedBox(height: 12),
-      OutlinedButton(
-        onPressed: () {
-          final now = DateTime.now();
-          final y = now.year.toString().padLeft(4, '0');
-          final m = now.month.toString().padLeft(2, '0');
-          final d = now.day.toString().padLeft(2, '0');
-          context.go(
-            '/map?mode=routes&date=$y-$m-$d&r=${now.millisecondsSinceEpoch}',
-          );
-        },
-        child: const Text('Уточнить транспорт на карте →'),
-      ),
-    ],
-  );
+  Widget build(BuildContext context) {
+    final stage = EcoStageTheme.stageOf(context);
+    return Column(
+      crossAxisAlignment: .stretch,
+      children: [
+        const SizedBox(height: 14),
+        Text(
+          'По маршруту GPS: ${EcoFormatters.formatCo2GramsShort(metrics.allocatedCo2SavedGrams)} (${EcoFormatters.formatDistanceMeters(metrics.allocatedGpsDistanceM)})',
+          style: EcoTypography.body,
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Авторасчёт по остатку шагов: ${EcoFormatters.formatCo2GramsShort(metrics.autoDefaultCo2SavedGrams)} (${EcoFormatters.formatDistanceMeters(metrics.unallocatedStepDistanceM)})',
+          style: EcoTypography.caption,
+        ),
+        const SizedBox(height: 14),
+        SizedBox(
+          height: 48,
+          child: OutlinedButton(
+            onPressed: () {
+              final now = DateTime.now();
+              final y = now.year.toString().padLeft(4, '0');
+              final m = now.month.toString().padLeft(2, '0');
+              final d = now.day.toString().padLeft(2, '0');
+              context.go(
+                '/map?mode=routes&date=$y-$m-$d&r=${now.millisecondsSinceEpoch}',
+              );
+            },
+            style: OutlinedButton.styleFrom(
+              backgroundColor: stage.softTint,
+              foregroundColor: stage.primary,
+              side: .none,
+              shape: const RoundedRectangleBorder(
+                borderRadius: .all(.circular(12)),
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: .center,
+              children: [
+                Text(
+                  'Уточнить транспорт на карте',
+                  style: EcoTypography.bodyStrong.copyWith(
+                    color: stage.primary,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Icon(
+                  PhosphorIconsRegular.caretRight,
+                  size: 16,
+                  color: stage.primary,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 final class const _CalculationModeBadge({required final bool isAutoCalculated})
     extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: isAutoCalculated ? EcoColors.surfaceSubtle : EcoColors.inkPrimary,
-      borderRadius: const .all(.circular(999)),
-      border: .all(color: EcoColors.inkPrimary, width: 1.5),
-    ),
-    child: Padding(
-      padding: const .symmetric(horizontal: 10, vertical: 4),
-      child: Text(
-        isAutoCalculated
-            ? 'Авторасчёт (80% × 0.7)'
-            : 'Подтверждено по GPS (100%)',
-        style: EcoTypography.labelSmall.copyWith(
-          color: isAutoCalculated
-              ? EcoColors.inkPrimary
-              : EcoColors.surfacePrimary,
+  Widget build(BuildContext context) {
+    final stage = EcoStageTheme.stageOf(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: isAutoCalculated ? EcoColors.surfaceMuted : stage.softTint,
+        borderRadius: const .all(.circular(999)),
+      ),
+      child: Padding(
+        padding: const .symmetric(horizontal: 10, vertical: 5),
+        child: Text(
+          isAutoCalculated ? 'Авторасчёт по шагам' : 'Подтверждено по GPS',
+          style: EcoTypography.micro.copyWith(
+            color: isAutoCalculated ? EcoColors.inkSecondary : stage.primary,
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
-final class const _CollapsibleWireframeCard({
+final class const _CollapsibleHomeCard({
   required final bool expanded,
   required final VoidCallback onToggle,
   required final Widget header,
   required final Widget expandedBody,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: EcoColors.surfaceCard,
-      borderRadius: const .all(.circular(20)),
-      border: .all(color: EcoColors.borderMuted, width: 1.5),
-    ),
-    child: Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onToggle,
-        borderRadius: const .all(.circular(20)),
-        child: Padding(
-          padding: const .all(16),
-          child: Column(
-            crossAxisAlignment: .stretch,
-            children: [
-              header,
-              AnimatedSize(
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                child: expanded ? expandedBody : const SizedBox.shrink(),
-              ),
-            ],
+  Widget build(BuildContext context) {
+    final disableAnimations =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: EcoColors.surfacePrimary,
+        borderRadius: .all(.circular(16)),
+        border: .fromBorderSide(BorderSide(color: EcoColors.borderHairline)),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onToggle,
+          borderRadius: const .all(.circular(16)),
+          child: Padding(
+            padding: const .all(16),
+            child: Column(
+              crossAxisAlignment: .stretch,
+              children: [
+                header,
+                AnimatedSize(
+                  duration: disableAnimations
+                      ? Duration.zero
+                      : EcoTheme.motionDuration,
+                  curve: EcoTheme.motionCurve,
+                  child: expanded ? expandedBody : const SizedBox.shrink(),
+                ),
+              ],
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 final class const _ExpandCornerBadge({required final bool expanded})
     extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: const BoxDecoration(
-      color: EcoColors.borderMuted,
-      shape: .circle,
-    ),
-    child: SizedBox(
-      width: 30,
-      height: 30,
+  Widget build(BuildContext context) => SizedBox(
+    width: 30,
+    height: 30,
+    child: DecoratedBox(
+      decoration: const BoxDecoration(
+        color: EcoColors.surfaceMuted,
+        shape: .circle,
+      ),
       child: Center(
         child: Icon(
-          expanded ? LucideIcons.chevronUp : LucideIcons.arrowUpRight,
-          size: 16,
+          expanded
+              ? PhosphorIconsRegular.caretUp
+              : PhosphorIconsRegular.caretDown,
+          size: 15,
           color: EcoColors.inkPrimary,
         ),
       ),
@@ -713,33 +800,20 @@ final class const _ExpandCornerBadge({required final bool expanded})
   );
 }
 
-final class const _WireframeMetricPillIcon({required final IconData icon})
-    extends StatelessWidget {
+final class const _MetricStageIconBadge({
+  required final IconData icon,
+  required final EcoStage stage,
+}) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: const BoxDecoration(
-      color: EcoColors.surfaceSubtle,
-      borderRadius: .all(.circular(999)),
-    ),
-    child: SizedBox(
-      width: 82,
-      height: 36,
-      child: Align(
-        alignment: .centerRight,
-        child: DecoratedBox(
-          decoration: const BoxDecoration(
-            color: EcoColors.borderMuted,
-            borderRadius: .all(.circular(999)),
-          ),
-          child: SizedBox(
-            width: 48,
-            height: 36,
-            child: Center(
-              child: Icon(icon, size: 18, color: EcoColors.inkPrimary),
-            ),
-          ),
-        ),
+  Widget build(BuildContext context) => SizedBox(
+    width: 44,
+    height: 44,
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        color: stage.softTint,
+        borderRadius: const .all(.circular(12)),
       ),
+      child: Center(child: Icon(icon, size: 22, color: stage.primary)),
     ),
   );
 }
@@ -752,148 +826,111 @@ final class const _SmallMetricCol({
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: .start,
     children: [
-      Text(label, style: EcoTypography.labelSmall),
+      Text(label, style: EcoTypography.caption),
       const SizedBox(height: 2),
-      Text(value, style: EcoTypography.bodyMedium.copyWith(fontWeight: .w700)),
+      Text(value, style: EcoTypography.bodyStrong),
     ],
   );
 }
 
-final class const _BottomArchCtaSection() extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) => const CustomPaint(
-    painter: _BottomDomeBackdropPainter(),
-    child: Padding(
-      padding: .fromLTRB(16, 28, 16, 112),
-      child: _AddRouteCtaButton(),
-    ),
-  );
-}
-
-final class const _BottomDomeBackdropPainter() extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = EcoColors.surfaceSubtle;
-    final path = Path()
-      ..moveTo(0, 44)
-      ..quadraticBezierTo(size.width / 2, -16, size.width, 44)
-      ..lineTo(size.width, size.height)
-      ..lineTo(0, size.height)
-      ..close();
-    canvas.drawPath(path, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _BottomDomeBackdropPainter oldDelegate) => false;
-}
-
 final class const _AddRouteCtaButton() extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => Center(
-    child: Tooltip(
-      message: 'Отметить маршрут на карте',
-      child: DecoratedBox(
-        decoration: const BoxDecoration(
-          color: EcoColors.surfaceCard,
-          borderRadius: .all(.circular(999)),
-        ),
-        child: Padding(
-          padding: const .all(5),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 76, minHeight: 48),
-            child: Material(
-              color: const Color(0xFFB8B8B8),
-              borderRadius: const .all(.circular(28)),
-              child: InkWell(
-                onTap: () => context.go('/map?mode=routes'),
-                borderRadius: const .all(.circular(28)),
-                child: const Padding(
-                  padding: .symmetric(horizontal: 24, vertical: 10),
-                  child: Icon(
-                    LucideIcons.plus,
-                    size: 26,
-                    color: EcoColors.inkPrimary,
-                  ),
-                ),
-              ),
-            ),
+  Widget build(BuildContext context) {
+    final stage = EcoStageTheme.stageOf(context);
+    return SizedBox(
+      height: 52,
+      child: ElevatedButton.icon(
+        onPressed: () => context.go('/map?mode=routes'),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: stage.primary,
+          foregroundColor: EcoColors.surfacePrimary,
+          shape: const RoundedRectangleBorder(
+            borderRadius: .all(.circular(16)),
           ),
         ),
+        icon: const Icon(PhosphorIconsRegular.plus, size: 20),
+        label: const Text('Отметить маршрут на карте'),
       ),
-    ),
-  );
+    );
+  }
 }
 
 final class const _PointsSummarySheet({required final UserProfile profile})
     extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => SafeArea(
-    child: Padding(
-      padding: const .fromLTRB(20, 16, 20, 24),
-      child: Column(
-        mainAxisSize: .min,
-        crossAxisAlignment: .stretch,
-        children: [
-          const Text('История эко-баллов', style: EcoTypography.titleMedium),
-          const SizedBox(height: 12),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: EcoColors.surfaceCard,
-              borderRadius: const .all(.circular(20)),
-              border: .all(color: EcoColors.borderMuted, width: 1.5),
-            ),
-            child: Padding(
-              padding: const .all(16),
-              child: Row(
-                mainAxisAlignment: .spaceBetween,
-                children: [
-                  Column(
-                    crossAxisAlignment: .start,
-                    children: [
-                      const Text(
-                        'Текущий баланс',
-                        style: EcoTypography.labelSmall,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '★ ${profile.pointsBalance}',
-                        style: EcoTypography.headlineLarge,
-                      ),
-                    ],
-                  ),
-                  Column(
-                    crossAxisAlignment: .end,
-                    children: [
-                      const Text(
-                        'Всего заработано',
-                        style: EcoTypography.labelSmall,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${profile.lifetimePointsEarned} ★',
-                        style: EcoTypography.titleMedium,
-                      ),
-                    ],
-                  ),
-                ],
+  Widget build(BuildContext context) {
+    final stage = EcoStageTheme.stageOf(context);
+    return SafeArea(
+      child: Padding(
+        padding: const .fromLTRB(20, 16, 20, 24),
+        child: Column(
+          mainAxisSize: .min,
+          crossAxisAlignment: .stretch,
+          children: [
+            const Text('История эко-баллов', style: EcoTypography.sectionTitle),
+            const SizedBox(height: 12),
+            DecoratedBox(
+              decoration: const BoxDecoration(
+                color: EcoColors.surfaceMuted,
+                borderRadius: .all(.circular(16)),
+              ),
+              child: Padding(
+                padding: const .all(16),
+                child: Row(
+                  mainAxisAlignment: .spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: .start,
+                      children: [
+                        const Text(
+                          'Текущий баланс',
+                          style: EcoTypography.caption,
+                        ),
+                        const SizedBox(height: 4),
+                        EcoPointsText(
+                          amount: profile.pointsBalance,
+                          glyphSize: 18,
+                          glyphColor: stage.primary,
+                          style: EcoTypography.headline,
+                        ),
+                      ],
+                    ),
+                    Column(
+                      crossAxisAlignment: .end,
+                      children: [
+                        const Text(
+                          'Всего заработано',
+                          style: EcoTypography.caption,
+                        ),
+                        const SizedBox(height: 4),
+                        EcoPointsText(
+                          amount: profile.lifetimePointsEarned,
+                          glyphSize: 15,
+                          glyphColor: stage.primary,
+                          style: EcoTypography.sectionTitle,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 16),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.of(context).pop();
-              context.go('/shop');
-            },
-            child: const Text('Перейти в магазин наград'),
-          ),
-        ],
+            const SizedBox(height: 16),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.of(context).pop();
+                context.go('/shop');
+              },
+              child: const Text('Перейти в магазин наград'),
+            ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
-final class const _HomeSkeletonView() extends StatelessWidget {
+final class const _HomeSkeletonView({super.key}) extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SafeArea(
     child: ListView(
@@ -902,35 +939,38 @@ final class const _HomeSkeletonView() extends StatelessWidget {
         Row(
           mainAxisAlignment: .spaceBetween,
           children: [
-            _SkeletonBox(width: 96, height: 40, radius: 999),
-            _SkeletonBox(width: 84, height: 36, radius: 999),
-            _SkeletonBox(width: 48, height: 48, radius: 999),
+            EcoShimmerBox(
+              width: 108,
+              height: 44,
+              borderRadius: .all(.circular(999)),
+            ),
+            EcoShimmerBox(
+              width: 88,
+              height: 40,
+              borderRadius: .all(.circular(999)),
+            ),
+            EcoShimmerBox(
+              width: 48,
+              height: 48,
+              borderRadius: .all(.circular(999)),
+            ),
           ],
         ),
         SizedBox(height: 24),
-        Center(child: _SkeletonBox(width: 200, height: 200, radius: 100)),
+        Center(
+          child: EcoShimmerBox(
+            width: 210,
+            height: 210,
+            borderRadius: .all(.circular(105)),
+          ),
+        ),
         SizedBox(height: 24),
-        _SkeletonBox(width: 120, height: 28, radius: 8),
+        EcoShimmerBox(width: 120, height: 28, borderRadius: .all(.circular(8))),
         SizedBox(height: 12),
-        _SkeletonBox(width: double.infinity, height: 112, radius: 20),
+        EcoShimmerBox(height: 112, borderRadius: .all(.circular(16))),
         SizedBox(height: 12),
-        _SkeletonBox(width: double.infinity, height: 112, radius: 20),
+        EcoShimmerBox(height: 112, borderRadius: .all(.circular(16))),
       ],
     ),
-  );
-}
-
-final class const _SkeletonBox({
-  required final double width,
-  required final double height,
-  required final double radius,
-}) extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: EcoColors.surfaceSubtle,
-      borderRadius: .all(.circular(radius)),
-    ),
-    child: SizedBox(width: width, height: height),
   );
 }

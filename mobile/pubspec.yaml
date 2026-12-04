@@ -5,7 +5,7 @@ version: 1.0.0+1
 
 environment:
   sdk: ">=3.14.0 <4.0.0"
-  flutter: ">=3.50.0"
+  flutter: ">=3.50.1"
 
 dependencies:
   flutter:
@@ -57,9 +57,9 @@ dependencies:
   mobile_scanner: ^6.0.7
 
   # UI Icons, Typography, Motion & Utilities
-  lucide_icons_flutter: ^3.0.0
+  phosphor_flutter: ^2.1.0
   animations: ^2.0.11
-  google_fonts: ^6.2.1
+  screen_brightness: ^2.1.1
   uuid: ^4.5.1
   url_launcher: ^6.3.1
   share_plus: ">=11.0.0 <14.0.0"
@@ -84,6 +84,9 @@ dev_dependencies:
 
 dependency_overrides:
   analyzer: ">=13.0.0 <15.0.0"
+  # Flutter 3.50.1 marks IconData as final with @RecordUse; override phosphor_flutter 2.1.0 to instantiate const IconData directly.
+  phosphor_flutter:
+    path: packages/phosphor_flutter
 
 flutter:
   uses-material-design: true
@@ -96,6 +99,6 @@ flutter:
     - assets/fonts/
 
   fonts:
-    - family: Inter
+    - family: Onest
       fonts:
-        - asset: assets/fonts/Inter-Variable.ttf
+        - asset: assets/fonts/Onest-Variable.ttf

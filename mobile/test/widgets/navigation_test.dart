@@ -31,18 +31,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 UserProfile _sampleProfile({
+  String id = 'usr-test-1',
+  String displayName = 'Тестовый Пользователь',
+  int pointsBalance = 150,
+  int currentStreakDays = 3,
   bool requiresFormalPhone = false,
   bool is152fzConsentActive = true,
 }) => UserProfile(
-  id: 'usr-test-1',
-  email: 'tester@vyatsu.ru',
-  displayName: 'Тестовый Пользователь',
+  id: id,
+  email: '$id@vyatsu.ru',
+  displayName: displayName,
   friendCode: 'ECO-TEST-2026',
   requiresFormalPhone: requiresFormalPhone,
-  pointsBalance: 150,
+  pointsBalance: pointsBalance,
   lifetimePointsEarned: 300,
   lifetimeCo2SavedGrams: 1200,
-  currentStreakDays: 3,
+  currentStreakDays: currentStreakDays,
   longestStreakDays: 5,
   streakFreezeCount: 1,
   isGpsTrackingEnabled: false,
@@ -109,6 +113,8 @@ final class _FakeDioAdapter() implements HttpClientAdapter {
 
 final class _StubAuthRepo() implements AuthRepository {
   Result<AuthSession?, AppError>? restoreResultOverride;
+  UserProfile? signInUserOverride;
+  Duration logoutDelay = Duration.zero;
 
   @override
   Future<Result<AuthSession?, AppError>> restoreSession() async =>
@@ -124,9 +130,11 @@ final class _StubAuthRepo() implements AuthRepository {
       refreshToken: 'ref',
       expiresInSeconds: 900,
       isForeignProviderLabMode: provider == AuthProviderType.google,
-      user: _sampleProfile(
-        requiresFormalPhone: provider == AuthProviderType.google,
-      ),
+      user:
+          signInUserOverride ??
+          _sampleProfile(
+            requiresFormalPhone: provider == AuthProviderType.google,
+          ),
     ),
   );
 
@@ -161,7 +169,12 @@ final class _StubAuthRepo() implements AuthRepository {
   );
 
   @override
-  Future<Result<void, AppError>> logout() async => const Ok(null);
+  Future<Result<void, AppError>> logout() async {
+    if (logoutDelay > Duration.zero) {
+      await Future<void>.delayed(logoutDelay);
+    }
+    return const Ok(null);
+  }
 
   @override
   Future<bool> hasCompletedOnboarding() async => true;
@@ -200,18 +213,21 @@ final class _StubPushProvider() implements PushProvider {
 }
 
 final class _StubProfileRepo() implements ProfileRepository {
+  UserProfile activeProfile = _sampleProfile();
+  Duration clearDelay = Duration.zero;
+
   @override
   Stream<UserProfile> watchUserProfile() => const Stream.empty();
 
   @override
   Future<Result<UserProfile, AppError>> getProfile({
     bool forceRefresh = false,
-  }) async => Ok(_sampleProfile());
+  }) async => Ok(activeProfile);
 
   @override
   Future<Result<UserProfile, AppError>> updateProfile(
     UpdateUserProfileRequest req,
-  ) async => Ok(_sampleProfile());
+  ) async => Ok(activeProfile);
 
   @override
   Future<Result<UserVehicle, AppError>> getMyVehicle() async =>
@@ -259,14 +275,18 @@ final class _StubProfileRepo() implements ProfileRepository {
   }) => Future<void>.value();
 
   @override
-  Future<UserProfile?> getCachedProfileSnapshot() async => _sampleProfile();
+  Future<UserProfile?> getCachedProfileSnapshot() async => activeProfile;
 
   @override
   Future<void> updateLocalConsentActive({required bool isActive}) =>
       Future<void>.value();
 
   @override
-  Future<void> clearAllLocalUserData() => Future<void>.value();
+  Future<void> clearAllLocalUserData() async {
+    if (clearDelay > Duration.zero) {
+      await Future<void>.delayed(clearDelay);
+    }
+  }
 }
 
 final class _StubMapActivityRepo() implements MapActivityRepository {
@@ -463,13 +483,10 @@ void main() {
         );
         await tester.pump();
 
-        expect(
-          find.text('Я согласен на обработку персональных данных'),
-          findsOneWidget,
-        );
+        expect(find.textContaining('152-ФЗ'), findsOneWidget);
         expect(find.text('Войти через Яндекс ID'), findsOneWidget);
         expect(find.text('Войти через VK ID'), findsOneWidget);
-        expect(find.text('Войти через Google (Лаб. режим)'), findsOneWidget);
+        expect(find.text('Войти через Google'), findsOneWidget);
 
         final checkboxFinder = find.byType(Checkbox);
         expect(tester.widget<Checkbox>(checkboxFinder).value, isFalse);
@@ -528,11 +545,41 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
 
         expect(find.byType(FloatingBottomNavBar), findsOneWidget);
-        expect(find.byTooltip('Статистика'), findsOneWidget);
-        expect(find.byTooltip('Карта'), findsOneWidget);
-        expect(find.byTooltip('Главная'), findsOneWidget);
-        expect(find.byTooltip('Магазин'), findsOneWidget);
-        expect(find.byTooltip('Профиль'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(FloatingBottomNavBar),
+            matching: find.byTooltip('Статистика'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(FloatingBottomNavBar),
+            matching: find.byTooltip('Карта'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(FloatingBottomNavBar),
+            matching: find.byTooltip('Главная'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(FloatingBottomNavBar),
+            matching: find.byTooltip('Магазин'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(FloatingBottomNavBar),
+            matching: find.byTooltip('Профиль'),
+          ),
+          findsOneWidget,
+        );
 
         final navContext = tester.element(find.byType(FloatingBottomNavBar));
         GoRouter.of(navContext).go('/shop/cart');
@@ -661,6 +708,123 @@ void main() {
         final shopBlocAfter = BlocProvider.of<ShopBloc>(navAfterContext);
         expect(identical(homeCubitBefore, homeCubitAfter), isFalse);
         expect(identical(shopBlocBefore, shopBlocAfter), isFalse);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 20));
+        deps.outboxDispatcher.stopWorker();
+        await tester.runAsync(deps.stepSensorBridge.stopLivePedometer);
+      },
+    );
+
+    testWidgets(
+      'Async logout cleanly transitions from /home to onboarding and loads new user on re-login',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        const stepCountChannel = EventChannel('step_count');
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockStreamHandler(
+              stepCountChannel,
+              MockStreamHandler.inline(
+                onListen: (_, _) {
+                  return;
+                },
+                onCancel: (_) {
+                  return;
+                },
+              ),
+            );
+        addTearDown(
+          () => TestDefaultBinaryMessengerBinding
+              .instance
+              .defaultBinaryMessenger
+              .setMockStreamHandler(stepCountChannel, null),
+        );
+
+        final user1 = _sampleProfile(
+          id: 'usr-1',
+          displayName: 'Анна Первая',
+          pointsBalance: 111,
+        );
+        final user2 = _sampleProfile(
+          id: 'usr-2',
+          displayName: 'Иван Второй',
+          pointsBalance: 9876,
+          currentStreakDays: 42,
+        );
+
+        final stubAuthRepo = _StubAuthRepo()
+          ..logoutDelay = const Duration(milliseconds: 40)
+          ..restoreResultOverride = Ok(
+            AuthSession(
+              accessToken: 'tok-1',
+              refreshToken: 'ref-1',
+              expiresInSeconds: 900,
+              isForeignProviderLabMode: false,
+              user: user1,
+            ),
+          );
+        final stubProfileRepo = _StubProfileRepo()
+          ..activeProfile = user1
+          ..clearDelay = const Duration(milliseconds: 40);
+        final testDeps = AppDependencies(
+          core: deps.core,
+          platform: deps.platform,
+          repositories: .new(
+            authRepository: stubAuthRepo,
+            profileRepository: stubProfileRepo,
+            friendsRepository: deps.friendsRepository,
+            mapActivityRepository: _StubMapActivityRepo(),
+            statsRepository: deps.statsRepository,
+            shopRepository: _StubShopRepo(),
+          ),
+        );
+
+        await tester.pumpWidget(EcoTrackApp(dependencies: testDeps));
+        await tester.pump(const Duration(milliseconds: 80));
+        await tester.pump(const Duration(milliseconds: 80));
+
+        expect(find.byType(FloatingBottomNavBar), findsOneWidget);
+        expect(find.text('111'), findsOneWidget);
+
+        final homeCtx = tester.element(find.byType(FloatingBottomNavBar));
+        BlocProvider.of<AuthBloc>(homeCtx).add(const AuthLogoutRequested());
+        // Pump while async cleanup is still running to ensure no router/BLoC race crash.
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 120)),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+
+        expect(find.byType(OnboardingScreen), findsOneWidget);
+
+        stubAuthRepo.signInUserOverride = user2;
+        stubProfileRepo.activeProfile = user2;
+        final onboardingCtx = tester.element(find.byType(OnboardingScreen));
+        BlocProvider.of<AuthBloc>(onboardingCtx).add(
+          const AuthOAuthRequested(
+            .yandex,
+            ConsentScopeObject(
+              personalData152fz: true,
+              healthStepsSensor: true,
+              backgroundGeolocation: false,
+            ),
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 80)),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+
+        expect(find.byType(FloatingBottomNavBar), findsOneWidget);
+        expect(find.text('9\u00A0876'), findsOneWidget);
+        expect(find.textContaining('42'), findsOneWidget);
+        expect(find.text('111'), findsNothing);
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump(const Duration(milliseconds: 20));

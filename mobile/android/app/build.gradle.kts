@@ -1,4 +1,6 @@
 import java.io.FileInputStream
+import java.net.URI
+import java.util.Base64
 import java.util.Properties
 import org.gradle.api.GradleException
 
@@ -29,8 +31,45 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        val dartDefines = mutableMapOf<String, String>()
+        if (project.hasProperty("dart-defines")) {
+            val rawDefines = project.property("dart-defines") as String
+            rawDefines.split(",").forEach { entry ->
+                val decoded = runCatching {
+                    String(Base64.getDecoder().decode(entry), Charsets.UTF_8)
+                }.getOrNull()
+                if (decoded != null && decoded.contains("=")) {
+                    val idx = decoded.indexOf("=")
+                    dartDefines[decoded.substring(0, idx)] = decoded.substring(idx + 1)
+                }
+            }
+        }
+        val googleRedirectRaw = (dartDefines["GOOGLE_OAUTH_REDIRECT_URI"]
+            ?: System.getenv("GOOGLE_OAUTH_REDIRECT_URI")
+            ?: "").trim()
+        val googleClientIdRaw = (dartDefines["GOOGLE_OAUTH_CLIENT_ID"]
+            ?: System.getenv("GOOGLE_OAUTH_CLIENT_ID")
+            ?: "").trim()
+        val computedGoogleRedirect = when {
+            googleRedirectRaw.isNotEmpty() && googleRedirectRaw != "ecotrack://auth/callback" ->
+                googleRedirectRaw
+            googleClientIdRaw.endsWith(".apps.googleusercontent.com") -> {
+                val prefix = googleClientIdRaw.removeSuffix(".apps.googleusercontent.com")
+                "com.googleusercontent.apps.$prefix:/oauth2redirect"
+            }
+            else -> "com.googleusercontent.apps.ecotrack-placeholder:/oauth2redirect"
+        }
+        val googleRedirectScheme = runCatching { URI(computedGoogleRedirect).scheme }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() && !it.equals("ecotrack", ignoreCase = true) }
+            ?: "com.googleusercontent.apps.ecotrack-placeholder"
+
         manifestPlaceholders.putAll(
-            mapOf("appAuthRedirectScheme" to "ecotrack")
+            mapOf(
+                "appAuthRedirectScheme" to "ecotrack",
+                "googleRedirectScheme" to googleRedirectScheme
+            )
         )
     }
 
@@ -106,4 +145,8 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+}
+
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
 }

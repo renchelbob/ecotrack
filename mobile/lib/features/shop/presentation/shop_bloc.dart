@@ -324,7 +324,9 @@ final class ShopBloc(
     Emitter<ShopState> emit,
   ) async {
     final loaded = state;
-    if (loaded is! ShopLoaded || loaded.cart.isEmpty) return;
+    if (loaded is! ShopLoaded || loaded.isCheckingOut || loaded.cart.isEmpty) {
+      return;
+    }
     if (loaded.cartTotalPoints > loaded.pointsBalance) {
       emit(
         loaded.copyWith(
@@ -356,7 +358,7 @@ final class ShopBloc(
               orders: [value, ...current.orders],
               ledger: ledgerRes.valueOrNull ?? current.ledger,
               pointsBalance: value.remainingPointsBalance,
-              feedbackMessage: 'Заказ оформлен! Списано ${value.totalPoints} ★',
+              feedbackMessage: 'Заказ оформлен',
             ),
           );
         }
@@ -460,7 +462,7 @@ final class ShopBloc(
             emit(
               current.copyWith(
                 pointsBalance: value.pointsBalance,
-                feedbackMessage: 'Заморозка стрика активирована',
+                feedbackMessage: 'Заморозка серии активирована',
               ),
             );
           }

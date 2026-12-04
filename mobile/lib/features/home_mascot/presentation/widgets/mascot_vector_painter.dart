@@ -321,7 +321,7 @@ void _paintLeafSprout(Canvas canvas, double phase) {
     )
     ..close();
   final leafFill = Paint()
-    ..color = EcoColors.eqForestBg
+    ..color = EcoStage.stage2.chartFill
     ..style = .fill;
   canvas
     ..drawPath(stem, _strokeInk)
@@ -385,7 +385,7 @@ void _paintMossCrown(Canvas canvas) {
     ..lineTo(152, 46)
     ..lineTo(118, 52);
   final fill = Paint()
-    ..color = EcoColors.eqForestBg
+    ..color = EcoStage.stage2.chartFill
     ..style = .fill;
   canvas
     ..drawPath(crown, fill)

@@ -3,14 +3,18 @@ import 'dart:async';
 import 'package:ecotrack_mobile/core/error/eco_error_banner_presenter.dart';
 import 'package:ecotrack_mobile/core/theme/eco_colors.dart';
 import 'package:ecotrack_mobile/core/theme/eco_typography.dart';
+import 'package:ecotrack_mobile/core/utils/eco_formatters.dart';
+import 'package:ecotrack_mobile/core/widgets/eco_filter_chip.dart';
+import 'package:ecotrack_mobile/core/widgets/eco_grouped_section.dart';
+import 'package:ecotrack_mobile/core/widgets/eco_shimmer.dart';
 import 'package:ecotrack_mobile/features/auth_fz152/domain/auth_models.dart';
 import 'package:ecotrack_mobile/features/profile_social/domain/profile_models.dart';
 import 'package:ecotrack_mobile/features/profile_social/presentation/profile_settings_cubit.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 final class const ProfileSettingsScreen({
   final Future<void> Function(BuildContext context)? onReadPolicy,
@@ -27,8 +31,6 @@ final class _ProfileSettingsScreenState() extends State<ProfileSettingsScreen> {
     'fox_glasses',
     'fox_crown',
   ];
-
-  bool _labBannerCollapsed = false;
 
   @override
   void initState() {
@@ -51,7 +53,7 @@ final class _ProfileSettingsScreenState() extends State<ProfileSettingsScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: EcoColors.surfacePrimary,
-        title: const Text('Имя в профиле', style: EcoTypography.titleMedium),
+        title: const Text('Имя в профиле', style: EcoTypography.sectionTitle),
         content: TextField(
           controller: controller,
           maxLength: 48,
@@ -78,7 +80,7 @@ final class _ProfileSettingsScreenState() extends State<ProfileSettingsScreen> {
   Future<void> _copyFriendCode(String code) async {
     await Clipboard.setData(ClipboardData(text: code));
     if (mounted) {
-      EcoTopBannerOverlay.instance.showMessage('Код друга $code скопирован');
+      EcoTopBannerOverlay.instance.showMessage('Скопировано');
     }
   }
 
@@ -88,7 +90,7 @@ final class _ProfileSettingsScreenState() extends State<ProfileSettingsScreen> {
         isScrollControlled: true,
         backgroundColor: EcoColors.surfacePrimary,
         shape: const RoundedRectangleBorder(
-          borderRadius: .vertical(top: .circular(28)),
+          borderRadius: .vertical(top: .circular(24)),
         ),
         builder: (_) => _ConsentJournalSheet(
           consents: consents,
@@ -107,7 +109,7 @@ final class _ProfileSettingsScreenState() extends State<ProfileSettingsScreen> {
       isScrollControlled: true,
       backgroundColor: EcoColors.surfacePrimary,
       shape: const RoundedRectangleBorder(
-        borderRadius: .vertical(top: .circular(28)),
+        borderRadius: .vertical(top: .circular(24)),
       ),
       builder: (sheetCtx) => SafeArea(
         child: SingleChildScrollView(
@@ -117,18 +119,18 @@ final class _ProfileSettingsScreenState() extends State<ProfileSettingsScreen> {
             crossAxisAlignment: .stretch,
             children: [
               const Text(
-                'Правила сервиса и политика ПДн (152-ФЗ)',
-                style: EcoTypography.titleMedium,
+                'Политика конфиденциальности (152-ФЗ)',
+                style: EcoTypography.sectionTitle,
               ),
               const SizedBox(height: 6),
               const Text(
                 'Версия политики: 1.0.0-2026',
-                style: EcoTypography.labelSmall,
+                style: EcoTypography.caption,
               ),
               const SizedBox(height: 12),
               const Text(
                 'Первичная обработка и хранение ПДн осуществляются на территории РФ в соответствии со 152-ФЗ. Шаги считываются исключительно с системных датчиков без ручного ввода.',
-                style: EcoTypography.bodyMedium,
+                style: EcoTypography.body,
               ),
               const SizedBox(height: 16),
               ElevatedButton(
@@ -146,7 +148,7 @@ final class _ProfileSettingsScreenState() extends State<ProfileSettingsScreen> {
     context: context,
     backgroundColor: EcoColors.surfacePrimary,
     shape: const RoundedRectangleBorder(
-      borderRadius: .vertical(top: .circular(28)),
+      borderRadius: .vertical(top: .circular(24)),
     ),
     builder: (sheetCtx) => SafeArea(
       child: Padding(
@@ -155,16 +157,16 @@ final class _ProfileSettingsScreenState() extends State<ProfileSettingsScreen> {
           mainAxisSize: .min,
           crossAxisAlignment: .stretch,
           children: [
-            const Text('Поддержка EcoTrack', style: EcoTypography.titleMedium),
+            const Text('Поддержка EcoTrack', style: EcoTypography.sectionTitle),
             const SizedBox(height: 10),
             const Text(
               'Если возникли вопросы по учёту шагов, GPS-маршрутам или удалению данных по 152-ФЗ, напишите команде поддержки.',
-              style: EcoTypography.bodyMedium,
+              style: EcoTypography.body,
             ),
             const SizedBox(height: 12),
             const SelectableText(
               'support@ecotrack.ru',
-              style: EcoTypography.bodyLarge,
+              style: EcoTypography.bodyStrong,
             ),
             const SizedBox(height: 16),
             ElevatedButton(
@@ -184,11 +186,11 @@ final class _ProfileSettingsScreenState() extends State<ProfileSettingsScreen> {
         backgroundColor: EcoColors.surfacePrimary,
         title: const Text(
           'Отозвать согласие 152-ФЗ?',
-          style: EcoTypography.titleMedium,
+          style: EcoTypography.sectionTitle,
         ),
         content: const Text(
           'Подсчёт шагов, запись GPS-маршрутов и синхронизация профиля будут приостановлены до повторного подтверждения согласия.',
-          style: EcoTypography.bodyMedium,
+          style: EcoTypography.body,
         ),
         actions: [
           TextButton(
@@ -216,7 +218,7 @@ final class _ProfileSettingsScreenState() extends State<ProfileSettingsScreen> {
       enableDrag: false,
       backgroundColor: EcoColors.surfacePrimary,
       shape: const RoundedRectangleBorder(
-        borderRadius: .vertical(top: .circular(28)),
+        borderRadius: .vertical(top: .circular(24)),
       ),
       builder: (_) => BlocProvider<ProfileSettingsCubit>.value(
         value: cubit,
@@ -237,12 +239,10 @@ final class _ProfileSettingsScreenState() extends State<ProfileSettingsScreen> {
           }
         },
         builder: (context, state) => Scaffold(
-          backgroundColor: EcoColors.surfacePrimary,
+          backgroundColor: EcoColors.canvas,
           body: SafeArea(
             child: switch (state) {
-              ProfileSettingsLoading() => const Center(
-                child: CircularProgressIndicator(color: EcoColors.inkPrimary),
-              ),
+              ProfileSettingsLoading() => const _ProfileSkeletonView(),
               ProfileSettingsFailure(:final error) => _ProfileErrorView(
                 message: error.uiMessageRu,
                 onRetry: () =>
@@ -250,11 +250,6 @@ final class _ProfileSettingsScreenState() extends State<ProfileSettingsScreen> {
               ),
               ProfileSettingsLoaded() => _ProfileLoadedBody(
                 state: state,
-                labBannerCollapsed: _labBannerCollapsed,
-                onCollapseLabBanner: () =>
-                    setState(() => _labBannerCollapsed = true),
-                onExpandLabBanner: () =>
-                    setState(() => _labBannerCollapsed = false),
                 onCycleAvatar: () => _cycleAvatar(state.profile),
                 onEditName: () => unawaited(_editDisplayName(state.profile)),
                 onCopyFriendCode: () =>
@@ -274,9 +269,6 @@ final class _ProfileSettingsScreenState() extends State<ProfileSettingsScreen> {
 
 final class const _ProfileLoadedBody({
   required final ProfileSettingsLoaded state,
-  required final bool labBannerCollapsed,
-  required final VoidCallback onCollapseLabBanner,
-  required final VoidCallback onExpandLabBanner,
   required final VoidCallback onCycleAvatar,
   required final VoidCallback onEditName,
   required final VoidCallback onCopyFriendCode,
@@ -290,33 +282,26 @@ final class const _ProfileLoadedBody({
   Widget build(BuildContext context) {
     final profile = state.profile;
     final cubit = context.read<ProfileSettingsCubit>();
+    final stage = EcoStageTheme.stageOf(context);
     return RefreshIndicator(
-      color: EcoColors.inkPrimary,
+      color: stage.primary,
+      backgroundColor: EcoColors.surfacePrimary,
       onRefresh: cubit.load,
       child: ListView(
         padding: const .fromLTRB(16, 12, 16, 112),
         children: [
-          const Center(
-            child: Text('Настройки', style: EcoTypography.titleMedium),
-          ),
-          const SizedBox(height: 14),
-          if (profile.isForeignProviderLabMode) ...[
-            _ProfileGoogleLabBanner(
-              collapsed: labBannerCollapsed,
-              onCollapse: onCollapseLabBanner,
-              onExpand: onExpandLabBanner,
-            ),
-            const SizedBox(height: 12),
-          ],
+          const Center(child: Text('Профиль', style: EcoTypography.headline)),
+          const SizedBox(height: 16),
           _ProfileHeaderCard(
             profile: profile,
-            badges: state.badges,
             onCycleAvatar: onCycleAvatar,
             onEditName: onEditName,
             onCopyFriendCode: onCopyFriendCode,
           ),
           const SizedBox(height: 12),
-          _BentoShortcutsRow(profile: profile),
+          _RewardsPreviewStrip(badges: state.badges),
+          const SizedBox(height: 12),
+          _SocialAndVehicleSection(profile: profile),
           const SizedBox(height: 12),
           _GoalsSectionCard(profile: profile),
           const SizedBox(height: 12),
@@ -339,240 +324,122 @@ final class const _ProfileLoadedBody({
   }
 }
 
-final class const _ProfileGoogleLabBanner({
-  required final bool collapsed,
-  required final VoidCallback onCollapse,
-  required final VoidCallback onExpand,
-}) extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    if (collapsed) {
-      return Align(
-        alignment: .centerLeft,
-        child: ActionChip(
-          avatar: const Icon(
-            LucideIcons.triangleAlert,
-            size: 16,
-            color: EcoColors.inkPrimary,
-          ),
-          label: const Text(
-            'Лаб. режим 406-ФЗ (Google)',
-            style: EcoTypography.labelSmall,
-          ),
-          backgroundColor: EcoColors.surfaceSubtle,
-          side: const BorderSide(color: EcoColors.borderMuted, width: 1.5),
-          onPressed: onExpand,
-        ),
-      );
-    }
-    return DecoratedBox(
-      decoration: const BoxDecoration(
-        color: EcoColors.surfaceSubtle,
-        borderRadius: .all(.circular(20)),
-        border: .fromBorderSide(
-          BorderSide(color: EcoColors.borderMuted, width: 1.5),
-        ),
-      ),
-      child: Padding(
-        padding: const .all(14),
-        child: Column(
-          crossAxisAlignment: .stretch,
-          children: [
-            const Row(
-              crossAxisAlignment: .start,
-              children: [
-                Icon(
-                  LucideIcons.triangleAlert,
-                  size: 18,
-                  color: EcoColors.inkPrimary,
-                ),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Внимание: регистрация и вход через иностранный провайдер (Google OAuth) не соответствуют требованиям 406-ФЗ РФ. Данный способ входа включён исключительно для академического / лабораторного тестирования.',
-                    style: EcoTypography.bodyMedium,
-                  ),
-                ),
-              ],
-            ),
-            Align(
-              alignment: .centerRight,
-              child: TextButton(
-                onPressed: onCollapse,
-                child: const Text('Понятно'),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 final class const _ProfileHeaderCard({
   required final UserProfile profile,
-  required final BadgesListResponse badges,
   required final VoidCallback onCycleAvatar,
   required final VoidCallback onEditName,
   required final VoidCallback onCopyFriendCode,
 }) extends StatelessWidget {
   IconData _avatarIconForSeed(String? seed) => switch (seed) {
-    'fox_leaf' => LucideIcons.sprout,
-    'fox_glasses' => LucideIcons.glasses,
-    'fox_crown' => LucideIcons.crown,
-    _ => LucideIcons.cat,
+    'fox_leaf' => PhosphorIconsRegular.plant,
+    'fox_glasses' => PhosphorIconsRegular.sunglasses,
+    'fox_crown' => PhosphorIconsRegular.crown,
+    _ => PhosphorIconsRegular.pawPrint,
   };
 
   @override
   Widget build(BuildContext context) {
-    final badgeIcons = [
-      LucideIcons.award,
-      LucideIcons.leaf,
-      LucideIcons.sparkles,
-      LucideIcons.gift,
-    ];
-    final previewItems = badges.badges.take(4).toList();
-
+    final stage = EcoStageTheme.stageOf(context);
+    final emailText = profile.email;
     return DecoratedBox(
       decoration: const BoxDecoration(
-        color: EcoColors.surfaceCard,
-        borderRadius: .all(.circular(20)),
-        border: .fromBorderSide(
-          BorderSide(color: EcoColors.borderMuted, width: 1.5),
-        ),
+        color: EcoColors.surfacePrimary,
+        borderRadius: .all(.circular(16)),
+        border: .fromBorderSide(BorderSide(color: EcoColors.borderHairline)),
       ),
       child: Padding(
-        padding: const .all(14),
-        child: Column(
+        padding: const .all(16),
+        child: Row(
           children: [
-            DecoratedBox(
-              decoration: const BoxDecoration(
-                color: EcoColors.surfaceSubtle,
-                borderRadius: .all(.circular(16)),
-              ),
-              child: Padding(
-                padding: const .all(12),
-                child: Row(
-                  children: [
-                    GestureDetector(
-                      onTap: onCycleAvatar,
-                      child: DecoratedBox(
-                        decoration: const BoxDecoration(
-                          color: EcoColors.fillDisabled,
-                          shape: .circle,
-                        ),
-                        child: SizedBox(
-                          width: 64,
-                          height: 64,
-                          child: Icon(
-                            _avatarIconForSeed(profile.avatarUrl),
-                            size: 32,
-                            color: EcoColors.inkPrimary,
-                          ),
-                        ),
-                      ),
+            Semantics(
+              button: true,
+              label: 'Сменить аватар',
+              child: GestureDetector(
+                onTap: onCycleAvatar,
+                child: SizedBox(
+                  width: 64,
+                  height: 64,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: stage.softTint,
+                      shape: .circle,
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: .start,
-                        children: [
-                          Text(
-                            profile.displayName,
-                            maxLines: 1,
-                            overflow: .ellipsis,
-                            style: EcoTypography.titleMedium,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${profile.email ?? 'без email'} · ${profile.authProvider.displayNameRu}',
-                            maxLines: 1,
-                            overflow: .ellipsis,
-                            style: EcoTypography.labelSmall,
-                          ),
-                          const SizedBox(height: 6),
-                          InkWell(
-                            onTap: onCopyFriendCode,
-                            borderRadius: const .all(.circular(999)),
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(minHeight: 48),
-                              child: Align(
-                                alignment: .centerLeft,
-                                widthFactor: 1.0,
-                                child: DecoratedBox(
-                                  decoration: const BoxDecoration(
-                                    color: EcoColors.surfacePrimary,
-                                    borderRadius: .all(.circular(999)),
-                                    border: .fromBorderSide(
-                                      BorderSide(color: EcoColors.borderMuted),
-                                    ),
-                                  ),
-                                  child: Padding(
-                                    padding: const .symmetric(
-                                      horizontal: 10,
-                                      vertical: 4,
-                                    ),
-                                    child: Text(
-                                      'Код друга: ${profile.friendCode}',
-                                      style: EcoTypography.labelSmall.copyWith(
-                                        color: EcoColors.inkPrimary,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+                    child: Icon(
+                      _avatarIconForSeed(profile.avatarUrl),
+                      size: 30,
+                      color: stage.primary,
                     ),
-                    IconButton(
-                      onPressed: onEditName,
-                      tooltip: 'Изменить имя',
-                      icon: const Icon(
-                        LucideIcons.squarePen,
-                        color: EcoColors.inkPrimary,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
-            const SizedBox(height: 10),
-            InkWell(
-              onTap: () => context.push('/profile/badges'),
-              borderRadius: const .all(.circular(16)),
-              child: DecoratedBox(
-                decoration: const BoxDecoration(
-                  color: EcoColors.surfaceSubtle,
-                  borderRadius: .all(.circular(16)),
-                ),
-                child: Padding(
-                  padding: const .symmetric(horizontal: 14, vertical: 10),
-                  child: Row(
-                    children: [
-                      for (var i = 0; i < 4; i++) ...[
-                        Icon(
-                          badgeIcons[i],
-                          size: 24,
-                          color:
-                              (i < previewItems.length &&
-                                  previewItems[i].isUnlocked)
-                              ? EcoColors.inkPrimary
-                              : EcoColors.fillDisabled,
-                        ),
-                        if (i < 3) const SizedBox(width: 16),
-                      ],
-                      const Spacer(),
-                      const Text('Гардероб', style: EcoTypography.labelSmall),
-                      const SizedBox(width: 4),
-                      const Icon(
-                        LucideIcons.chevronRight,
-                        size: 18,
-                        color: EcoColors.inkPrimary,
-                      ),
-                    ],
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: .start,
+                children: [
+                  Text(
+                    profile.displayName,
+                    maxLines: 1,
+                    overflow: .ellipsis,
+                    style: EcoTypography.sectionTitle,
                   ),
+                  const SizedBox(height: 2),
+                  Text(
+                    emailText != null && emailText.isNotEmpty
+                        ? '$emailText · ${profile.authProvider.displayNameRu}'
+                        : profile.authProvider.displayNameRu,
+                    maxLines: 1,
+                    overflow: .ellipsis,
+                    style: EcoTypography.caption,
+                  ),
+                  const SizedBox(height: 8),
+                  InkWell(
+                    onTap: onCopyFriendCode,
+                    borderRadius: const .all(.circular(999)),
+                    child: DecoratedBox(
+                      decoration: const BoxDecoration(
+                        color: EcoColors.surfaceMuted,
+                        borderRadius: .all(.circular(999)),
+                      ),
+                      child: Padding(
+                        padding: const .symmetric(horizontal: 10, vertical: 5),
+                        child: Row(
+                          mainAxisSize: .min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                profile.friendCode,
+                                maxLines: 1,
+                                overflow: .ellipsis,
+                                style: EcoTypography.micro.copyWith(
+                                  color: EcoColors.inkPrimary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            const Icon(
+                              PhosphorIconsRegular.copy,
+                              size: 13,
+                              color: EcoColors.inkSecondary,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              child: IconButton(
+                onPressed: onEditName,
+                tooltip: 'Изменить имя',
+                icon: const Icon(
+                  PhosphorIconsRegular.pencilSimple,
+                  size: 20,
+                  color: EcoColors.inkSecondary,
                 ),
               ),
             ),
@@ -583,39 +450,90 @@ final class const _ProfileHeaderCard({
   }
 }
 
-final class const _BentoShortcutsRow({required final UserProfile profile})
+final class const _RewardsPreviewStrip({
+  required final BadgesListResponse badges,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final stage = EcoStageTheme.stageOf(context);
+    const badgeIcons = [
+      PhosphorIconsFill.medal,
+      PhosphorIconsFill.plant,
+      PhosphorIconsFill.trophy,
+      PhosphorIconsFill.gift,
+    ];
+    final previewItems = badges.badges.take(4).toList();
+
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: EcoColors.surfacePrimary,
+        borderRadius: .all(.circular(16)),
+        border: .fromBorderSide(BorderSide(color: EcoColors.borderHairline)),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: () => context.push('/profile/badges'),
+          borderRadius: const .all(.circular(16)),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 56),
+            child: Padding(
+              padding: const .symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                children: [
+                  for (var i = 0; i < 4; i++) ...[
+                    Icon(
+                      badgeIcons[i],
+                      size: 22,
+                      color:
+                          (i < previewItems.length &&
+                              previewItems[i].isUnlocked)
+                          ? stage.primary
+                          : EcoColors.inkTertiary,
+                    ),
+                    if (i < 3) const SizedBox(width: 14),
+                  ],
+                  const Spacer(),
+                  const Text('Награды', style: EcoTypography.bodyStrong),
+                  const SizedBox(width: 6),
+                  const Icon(
+                    PhosphorIconsRegular.caretRight,
+                    size: 18,
+                    color: EcoColors.inkSecondary,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+final class const _SocialAndVehicleSection({required final UserProfile profile})
     extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final vehicleLabel = profile.personalVehicle?.vehicleName ?? 'Не выбран';
-    return Column(
+    return EcoGroupedSection(
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: _BentoTile(
-                icon: LucideIcons.users,
-                title: 'Друзья',
-                subtitle: 'QR и пинг зверька',
-                onTap: () => context.push('/profile/friends'),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _BentoTile(
-                icon: LucideIcons.car,
-                title: 'Мой авто',
-                subtitle: vehicleLabel,
-                onTap: () => context.push('/profile/vehicle'),
-              ),
-            ),
-          ],
+        _GroupedNavRow(
+          icon: PhosphorIconsRegular.users,
+          title: 'Друзья',
+          subtitle: 'Коды, QR-приглашения и активность друзей',
+          onTap: () => context.push('/profile/friends'),
         ),
-        const SizedBox(height: 10),
-        _BentoTile(
-          icon: LucideIcons.recycle,
+        _GroupedNavRow(
+          icon: PhosphorIconsRegular.car,
+          title: 'Мой авто',
+          subtitle: vehicleLabel,
+          onTap: () => context.push('/profile/vehicle'),
+        ),
+        _GroupedNavRow(
+          icon: PhosphorIconsRegular.recycle,
           title: 'Карта пунктов РСО',
-          subtitle: 'Быстрый переход к пунктам приёма вторсырья',
+          subtitle: 'Пункты приёма вторсырья рядом',
           onTap: () => context.go('/map?mode=rso'),
         ),
       ],
@@ -623,55 +541,57 @@ final class const _BentoShortcutsRow({required final UserProfile profile})
   }
 }
 
-final class const _BentoTile({
+final class const _GroupedNavRow({
   required final IconData icon,
   required final String title,
   required final String subtitle,
   required final VoidCallback onTap,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => InkWell(
-    onTap: onTap,
-    borderRadius: const .all(.circular(20)),
-    child: DecoratedBox(
-      decoration: const BoxDecoration(
-        color: EcoColors.surfaceSubtle,
-        borderRadius: .all(.circular(20)),
-        border: .fromBorderSide(
-          BorderSide(color: EcoColors.borderMuted, width: 1.5),
-        ),
-      ),
-      child: Padding(
-        padding: const .all(14),
-        child: Row(
-          children: [
-            Icon(icon, size: 22, color: EcoColors.inkPrimary),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: .start,
-                children: [
-                  Text(title, style: EcoTypography.bodyLarge),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: .ellipsis,
-                    style: EcoTypography.labelSmall,
+  Widget build(BuildContext context) {
+    final stage = EcoStageTheme.stageOf(context);
+    return InkWell(
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 56),
+        child: Padding(
+          padding: const .symmetric(horizontal: 16, vertical: 14),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 34,
+                height: 34,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: stage.softTint,
+                    borderRadius: const .all(.circular(10)),
                   ),
-                ],
+                  child: Icon(icon, size: 18, color: stage.primary),
+                ),
               ),
-            ),
-            const Icon(
-              LucideIcons.chevronRight,
-              size: 18,
-              color: EcoColors.inkPrimary,
-            ),
-          ],
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: .start,
+                  children: [
+                    Text(title, style: EcoTypography.bodyStrong),
+                    const SizedBox(height: 2),
+                    Text(subtitle, style: EcoTypography.caption),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Icon(
+                PhosphorIconsRegular.caretRight,
+                size: 18,
+                color: EcoColors.inkSecondary,
+              ),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 final class const _GoalsSectionCard({required final UserProfile profile})
@@ -706,44 +626,49 @@ final class _GoalsSectionCardState() extends State<_GoalsSectionCard> {
   @override
   Widget build(BuildContext context) {
     final cubit = context.read<ProfileSettingsCubit>();
+    final stage = EcoStageTheme.stageOf(context);
     return DecoratedBox(
       decoration: const BoxDecoration(
-        color: EcoColors.surfaceCard,
-        borderRadius: .all(.circular(20)),
-        border: .fromBorderSide(
-          BorderSide(color: EcoColors.borderMuted, width: 1.5),
-        ),
+        color: EcoColors.surfacePrimary,
+        borderRadius: .all(.circular(16)),
+        border: .fromBorderSide(BorderSide(color: EcoColors.borderHairline)),
       ),
       child: Padding(
-        padding: const .all(14),
+        padding: const .all(16),
         child: Column(
           crossAxisAlignment: .start,
           children: [
-            const Text('Мои дневные цели', style: EcoTypography.titleMedium),
-            const SizedBox(height: 10),
-            Text('Цель по шагам: $_stepsGoal', style: EcoTypography.bodyMedium),
+            const Text('Мои дневные цели', style: EcoTypography.sectionTitle),
+            const SizedBox(height: 12),
+            Text(
+              'Цель по шагам: ${EcoFormatters.formatStepsLabel(_stepsGoal)}',
+              style: EcoTypography.bodyStrong,
+            ),
             Slider(
               value: _stepsGoal.toDouble(),
               min: 3000,
               max: 20000,
               divisions: 34,
-              activeColor: EcoColors.inkPrimary,
-              inactiveColor: EcoColors.surfacePrimary,
+              activeColor: stage.primary,
+              semanticFormatterCallback: (val) =>
+                  EcoFormatters.formatStepsLabel(val.round()),
               onChanged: (v) => setState(() => _stepsGoal = v.round()),
               onChangeEnd: (v) =>
                   unawaited(cubit.updateGoals(dailyStepGoal: v.round())),
             ),
+            const SizedBox(height: 4),
             Text(
-              'Цель экономии CO₂: $_co2Goal г',
-              style: EcoTypography.bodyMedium,
+              'Цель экономии CO₂: ${EcoFormatters.formatCo2Grams(_co2Goal)}',
+              style: EcoTypography.bodyStrong,
             ),
             Slider(
               value: _co2Goal.toDouble(),
               min: 500,
               max: 5000,
               divisions: 45,
-              activeColor: EcoColors.inkPrimary,
-              inactiveColor: EcoColors.surfacePrimary,
+              activeColor: stage.primary,
+              semanticFormatterCallback: (val) =>
+                  EcoFormatters.formatCo2Grams(val.round()),
               onChanged: (v) => setState(() => _co2Goal = v.round()),
               onChangeEnd: (v) =>
                   unawaited(cubit.updateGoals(dailyCo2GoalGrams: v.round())),
@@ -762,74 +687,107 @@ final class const _GpsAndPrivacyCard({
   @override
   Widget build(BuildContext context) {
     final cubit = context.read<ProfileSettingsCubit>();
+    final stage = EcoStageTheme.stageOf(context);
     const intervals = [5, 15, 30, 60];
-    return DecoratedBox(
-      decoration: const BoxDecoration(
-        color: EcoColors.surfaceCard,
-        borderRadius: .all(.circular(20)),
-        border: .fromBorderSide(
-          BorderSide(color: EcoColors.borderMuted, width: 1.5),
-        ),
-      ),
-      child: Padding(
-        padding: const .all(14),
-        child: Column(
-          crossAxisAlignment: .start,
-          children: [
-            const Text(
-              'Настройки трекинга и приватности',
-              style: EcoTypography.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text(
-                'Записывать маршрут GPS для разметки транспорта',
-                style: EcoTypography.bodyMedium,
+    return EcoGroupedSection(
+      children: [
+        Padding(
+          padding: const .fromLTRB(16, 16, 16, 12),
+          child: Column(
+            crossAxisAlignment: .start,
+            children: [
+              const Text(
+                'Настройки трекинга',
+                style: EcoTypography.sectionTitle,
               ),
-              value: profile.isGpsTrackingEnabled,
-              onChanged: (v) => unawaited(cubit.updateGpsPrefs(enabled: v)),
-            ),
-            const SizedBox(height: 6),
-            const Text('Интервал записи GPS', style: EcoTypography.labelSmall),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: intervals
-                  .map(
-                    (sec) => ChoiceChip(
-                      label: Text('$sec сек'),
-                      selected: profile.gpsIntervalSeconds == sec,
-                      onSelected: (_) =>
-                          unawaited(cubit.updateGpsPrefs(intervalSeconds: sec)),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Записывать маршрут GPS',
+                      style: EcoTypography.bodyStrong,
                     ),
-                  )
-                  .toList(),
-            ),
-            const Divider(height: 20),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text(
-                'Делиться эко-статистикой с друзьями',
-                style: EcoTypography.bodyMedium,
+                  ),
+                  Switch(
+                    value: profile.isGpsTrackingEnabled,
+                    activeThumbColor: EcoColors.surfacePrimary,
+                    activeTrackColor: stage.primary,
+                    onChanged: (v) =>
+                        unawaited(cubit.updateGpsPrefs(enabled: v)),
+                  ),
+                ],
               ),
-              value: profile.isStatsVisibleToFriends,
-              onChanged: (v) =>
-                  unawaited(cubit.updatePrivacy(isStatsVisibleToFriends: v)),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text(
-                'Push-уведомления (напоминания и «разбудить зверька»)',
-                style: EcoTypography.bodyMedium,
+              const SizedBox(height: 8),
+              const Text('Интервал записи GPS', style: EcoTypography.caption),
+              const SizedBox(height: 6),
+              SizedBox(
+                height: 48,
+                child: ListView.separated(
+                  scrollDirection: .horizontal,
+                  itemCount: intervals.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 8),
+                  itemBuilder: (_, idx) {
+                    final sec = intervals[idx];
+                    return EcoFilterChip(
+                      label: '$sec${EcoFormatters.nbsp}с',
+                      selected: profile.gpsIntervalSeconds == sec,
+                      onTap: () =>
+                          unawaited(cubit.updateGpsPrefs(intervalSeconds: sec)),
+                    );
+                  },
+                ),
               ),
-              value: pushEnabled,
-              onChanged: (v) => unawaited(cubit.togglePushNotifications(v)),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
+        Padding(
+          padding: const .symmetric(horizontal: 16, vertical: 12),
+          child: Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Делиться статистикой с друзьями',
+                  style: EcoTypography.bodyStrong,
+                ),
+              ),
+              Switch(
+                value: profile.isStatsVisibleToFriends,
+                activeThumbColor: EcoColors.surfacePrimary,
+                activeTrackColor: stage.primary,
+                onChanged: (v) =>
+                    unawaited(cubit.updatePrivacy(isStatsVisibleToFriends: v)),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const .symmetric(horizontal: 16, vertical: 12),
+          child: Row(
+            children: [
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: .start,
+                  children: [
+                    Text('Уведомления', style: EcoTypography.bodyStrong),
+                    SizedBox(height: 2),
+                    Text(
+                      'Напоминания и пинги друзей',
+                      style: EcoTypography.caption,
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                value: pushEnabled,
+                activeThumbColor: EcoColors.surfacePrimary,
+                activeTrackColor: stage.primary,
+                onChanged: (v) => unawaited(cubit.togglePushNotifications(v)),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -845,62 +803,45 @@ final class const _Legal152FzSectionCard({
   @override
   Widget build(BuildContext context) => Column(
     children: [
-      DecoratedBox(
-        decoration: const BoxDecoration(
-          color: EcoColors.surfaceCard,
-          borderRadius: .all(.circular(20)),
-          border: .fromBorderSide(
-            BorderSide(color: EcoColors.borderMuted, width: 1.5),
+      EcoGroupedSection(
+        children: [
+          _SettingsMenuRow(
+            icon: PhosphorIconsRegular.fileText,
+            label: 'Политика конфиденциальности и согласия',
+            onTap: onOpenConsents,
           ),
-        ),
-        child: Column(
-          children: [
-            _SettingsMenuRow(
-              icon: LucideIcons.fileCheck,
-              label: 'Журнал согласий 152-ФЗ',
-              onTap: onOpenConsents,
-            ),
-            _SettingsMenuRow(
-              icon: LucideIcons.rotateCcw,
-              label: 'Отозвать согласие',
-              onTap: onRevokeConsent,
-            ),
-            _SettingsMenuRow(
-              icon: LucideIcons.shieldAlert,
-              label: 'Правила',
-              onTap: onOpenRules,
-            ),
-            _SettingsMenuRow(
-              icon: LucideIcons.circleHelp,
-              label: 'Поддержка',
-              onTap: onOpenSupport,
-            ),
-          ],
-        ),
+          _SettingsMenuRow(
+            icon: PhosphorIconsRegular.arrowCounterClockwise,
+            label: 'Отозвать согласие на обработку данных',
+            onTap: onRevokeConsent,
+          ),
+          _SettingsMenuRow(
+            icon: PhosphorIconsRegular.shieldCheck,
+            label: 'Правила сервиса',
+            onTap: onOpenRules,
+          ),
+          _SettingsMenuRow(
+            icon: PhosphorIconsRegular.question,
+            label: 'Поддержка',
+            onTap: onOpenSupport,
+          ),
+        ],
       ),
       const SizedBox(height: 12),
-      DecoratedBox(
-        decoration: const BoxDecoration(
-          color: EcoColors.surfaceCard,
-          borderRadius: .all(.circular(20)),
-          border: .fromBorderSide(
-            BorderSide(color: EcoColors.borderMuted, width: 1.5),
+      EcoGroupedSection(
+        children: [
+          _SettingsMenuRow(
+            icon: PhosphorIconsRegular.signOut,
+            label: 'Выйти из аккаунта',
+            onTap: onLogout,
           ),
-        ),
-        child: Column(
-          children: [
-            _SettingsMenuRow(
-              icon: LucideIcons.logOut,
-              label: 'Выйти из аккаунта',
-              onTap: onLogout,
-            ),
-            _SettingsMenuRow(
-              icon: LucideIcons.trash2,
-              label: 'Удалить аккаунт и данные (ст. 21 152-ФЗ)',
-              onTap: onDeleteAccount,
-            ),
-          ],
-        ),
+          _SettingsMenuRow(
+            icon: PhosphorIconsRegular.trash,
+            label: 'Удалить аккаунт',
+            isDestructive: true,
+            onTap: onDeleteAccount,
+          ),
+        ],
       ),
     ],
   );
@@ -910,37 +851,52 @@ final class const _SettingsMenuRow({
   required final IconData icon,
   required final String label,
   required final VoidCallback onTap,
+  final bool isDestructive = false,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => InkWell(
-    onTap: onTap,
-    borderRadius: const .all(.circular(16)),
-    child: Padding(
-      padding: const .symmetric(horizontal: 14, vertical: 14),
-      child: Row(
-        children: [
-          DecoratedBox(
-            decoration: const BoxDecoration(
-              color: EcoColors.surfaceSubtle,
-              shape: .circle,
-            ),
-            child: SizedBox(
-              width: 36,
-              height: 36,
-              child: Icon(icon, size: 18, color: EcoColors.inkPrimary),
-            ),
+  Widget build(BuildContext context) {
+    final fgColor = isDestructive ? EcoColors.error : EcoColors.inkPrimary;
+    final badgeColor = isDestructive
+        ? EcoColors.errorTint
+        : EcoColors.surfaceMuted;
+    return InkWell(
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 52),
+        child: Padding(
+          padding: const .symmetric(horizontal: 16, vertical: 13),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 34,
+                height: 34,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: badgeColor,
+                    borderRadius: const .all(.circular(10)),
+                  ),
+                  child: Icon(icon, size: 18, color: fgColor),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  label,
+                  style: EcoTypography.bodyStrong.copyWith(color: fgColor),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                PhosphorIconsRegular.caretRight,
+                size: 18,
+                color: isDestructive ? EcoColors.error : EcoColors.inkSecondary,
+              ),
+            ],
           ),
-          const SizedBox(width: 12),
-          Expanded(child: Text(label, style: EcoTypography.bodyMedium)),
-          const Icon(
-            LucideIcons.chevronRight,
-            size: 18,
-            color: EcoColors.inkPrimary,
-          ),
-        ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 final class const _ConsentJournalSheet({
@@ -953,7 +909,7 @@ final class const _ConsentJournalSheet({
         isScrollControlled: true,
         backgroundColor: EcoColors.surfacePrimary,
         shape: const RoundedRectangleBorder(
-          borderRadius: .vertical(top: .circular(28)),
+          borderRadius: .vertical(top: .circular(24)),
         ),
         builder: (sheetCtx) => SafeArea(
           child: SingleChildScrollView(
@@ -964,17 +920,17 @@ final class const _ConsentJournalSheet({
               children: [
                 const Text(
                   'Политика конфиденциальности (152-ФЗ)',
-                  style: EcoTypography.titleMedium,
+                  style: EcoTypography.sectionTitle,
                 ),
                 const SizedBox(height: 6),
                 const Text(
                   'Версия политики: 1.0.0-2026',
-                  style: EcoTypography.labelSmall,
+                  style: EcoTypography.caption,
                 ),
                 const SizedBox(height: 12),
                 const Text(
                   'Первичная обработка и хранение ПДн осуществляются на территории РФ в соответствии со 152-ФЗ.',
-                  style: EcoTypography.bodyMedium,
+                  style: EcoTypography.body,
                 ),
                 const SizedBox(height: 16),
                 ElevatedButton(
@@ -997,14 +953,14 @@ final class const _ConsentJournalSheet({
         children: [
           const Text(
             'Журнал согласий 152-ФЗ (Политика 1.0.0-2026)',
-            style: EcoTypography.titleMedium,
+            style: EcoTypography.sectionTitle,
           ),
           const SizedBox(height: 8),
           Text(
             consents.is152fzConsentActive
                 ? 'Текущий статус: Согласие активно'
                 : 'Текущий статус: Согласие отозвано',
-            style: EcoTypography.bodyMedium,
+            style: EcoTypography.body,
           ),
           const SizedBox(height: 6),
           Align(
@@ -1021,7 +977,7 @@ final class const _ConsentJournalSheet({
           if (consents.entries.isEmpty)
             const Text(
               'Записей в журнале пока нет.',
-              style: EcoTypography.labelSmall,
+              style: EcoTypography.caption,
             )
           else
             SizedBox(
@@ -1031,10 +987,12 @@ final class const _ConsentJournalSheet({
                 separatorBuilder: (_, _) => const SizedBox(height: 8),
                 itemBuilder: (_, idx) {
                   final entry = consents.entries[idx];
+                  final dateRu = EcoFormatters.formatRuDate(entry.recordedAt);
+                  final timeRu = EcoFormatters.formatRuTime(entry.recordedAt);
                   return DecoratedBox(
                     decoration: const BoxDecoration(
-                      color: EcoColors.surfaceSubtle,
-                      borderRadius: .all(.circular(14)),
+                      color: EcoColors.surfaceMuted,
+                      borderRadius: .all(.circular(12)),
                     ),
                     child: Padding(
                       padding: const .all(12),
@@ -1043,12 +1001,12 @@ final class const _ConsentJournalSheet({
                         children: [
                           Text(
                             '${entry.action.displayNameRu} · v${entry.policyVersion}',
-                            style: EcoTypography.bodyMedium,
+                            style: EcoTypography.bodyStrong,
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            entry.recordedAt,
-                            style: EcoTypography.labelSmall,
+                            timeRu.isEmpty ? dateRu : '$dateRu, $timeRu',
+                            style: EcoTypography.caption,
                           ),
                         ],
                       ),
@@ -1115,7 +1073,7 @@ final class _DeleteAccountSheetState() extends State<_DeleteAccountSheet> {
               children: [
                 const Text(
                   'Квитанция удаления данных (152-ФЗ)',
-                  style: EcoTypography.titleMedium,
+                  style: EcoTypography.sectionTitle,
                 ),
                 const SizedBox(height: 12),
                 _ReceiptField(label: 'ID квитанции', value: receipt.receiptId),
@@ -1159,16 +1117,20 @@ final class _DeleteAccountSheetState() extends State<_DeleteAccountSheet> {
             children: [
               const Text(
                 'Удаление аккаунта (ст. 21 152-ФЗ)',
-                style: EcoTypography.titleMedium,
+                style: EcoTypography.sectionTitle,
               ),
               const SizedBox(height: 8),
               if (!_confirmedStepOne) ...[
                 const Text(
                   'Все персональные данные, история шагов, маршруты и баланс баллов будут необратимо удалены и затёрты в локальной БД SQLite.',
-                  style: EcoTypography.bodyMedium,
+                  style: EcoTypography.body,
                 ),
                 const SizedBox(height: 16),
                 ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: EcoColors.error,
+                    foregroundColor: EcoColors.surfacePrimary,
+                  ),
                   onPressed: () => setState(() => _confirmedStepOne = true),
                   child: const Text('Перейти к подтверждению'),
                 ),
@@ -1195,6 +1157,10 @@ final class _DeleteAccountSheetState() extends State<_DeleteAccountSheet> {
                 ),
                 const SizedBox(height: 16),
                 ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: EcoColors.error,
+                    foregroundColor: EcoColors.surfacePrimary,
+                  ),
                   onPressed:
                       isReasonValid &&
                           _phraseText.trim() == _requiredPhrase &&
@@ -1231,7 +1197,7 @@ final class const _ReceiptField({
     padding: const .only(bottom: 8),
     child: DecoratedBox(
       decoration: const BoxDecoration(
-        color: EcoColors.surfaceSubtle,
+        color: EcoColors.surfaceMuted,
         borderRadius: .all(.circular(12)),
       ),
       child: Padding(
@@ -1239,9 +1205,9 @@ final class const _ReceiptField({
         child: Column(
           crossAxisAlignment: .start,
           children: [
-            Text(label, style: EcoTypography.labelSmall),
+            Text(label, style: EcoTypography.caption),
             const SizedBox(height: 2),
-            SelectableText(value, style: EcoTypography.bodyMedium),
+            SelectableText(value, style: EcoTypography.body),
           ],
         ),
       ),
@@ -1261,16 +1227,38 @@ final class const _ProfileErrorView({
         mainAxisSize: .min,
         children: [
           const Icon(
-            LucideIcons.triangleAlert,
+            PhosphorIconsRegular.warningCircle,
             size: 40,
-            color: EcoColors.inkPrimary,
+            color: EcoColors.error,
           ),
           const SizedBox(height: 12),
-          Text(message, textAlign: .center, style: EcoTypography.bodyMedium),
+          Text(message, textAlign: .center, style: EcoTypography.body),
           const SizedBox(height: 16),
           ElevatedButton(onPressed: onRetry, child: const Text('Повторить')),
         ],
       ),
     ),
+  );
+}
+
+final class const _ProfileSkeletonView() extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => ListView(
+    padding: const .all(16),
+    children: const [
+      Center(
+        child: EcoShimmerBox(
+          width: 110,
+          height: 28,
+          borderRadius: .all(.circular(8)),
+        ),
+      ),
+      SizedBox(height: 16),
+      EcoShimmerBox(height: 100, borderRadius: .all(.circular(16))),
+      SizedBox(height: 12),
+      EcoShimmerBox(height: 56, borderRadius: .all(.circular(16))),
+      SizedBox(height: 12),
+      EcoShimmerBox(height: 180, borderRadius: .all(.circular(16))),
+    ],
   );
 }

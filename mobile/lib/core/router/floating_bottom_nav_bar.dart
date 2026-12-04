@@ -1,6 +1,8 @@
 import 'package:ecotrack_mobile/core/theme/eco_colors.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:ecotrack_mobile/core/theme/eco_theme.dart';
+import 'package:ecotrack_mobile/core/theme/eco_typography.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 final class const FloatingBottomNavBar({
   required final int currentIndex,
@@ -8,74 +10,66 @@ final class const FloatingBottomNavBar({
   super.key,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => SafeArea(
-    top: false,
-    child: Padding(
-      padding: const .fromLTRB(20, 4, 20, 14),
-      child: Center(
-        heightFactor: 1,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 340),
-          child: SizedBox(
-            height: 68,
-            child: Stack(
-              clipBehavior: .none,
-              alignment: .bottomCenter,
+  Widget build(BuildContext context) {
+    final stage = EcoStageTheme.stageOf(context);
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: EcoColors.surfacePrimary,
+        border: Border(top: BorderSide(color: EcoColors.borderHairline)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 70,
+          child: Padding(
+            padding: const .symmetric(horizontal: 4, vertical: 4),
+            child: Row(
               children: [
-                SizedBox(
-                  height: 58,
-                  child: DecoratedBox(
-                    decoration: const BoxDecoration(
-                      color: Color(0xFFDCDCDC),
-                      borderRadius: .all(.circular(999)),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Color(0x141E1E1E),
-                          blurRadius: 10,
-                          offset: Offset(0, 3),
-                        ),
-                      ],
-                    ),
-                    child: Padding(
-                      padding: const .symmetric(horizontal: 10),
-                      child: Row(
-                        mainAxisAlignment: .spaceBetween,
-                        children: [
-                          _NavBarIconTab(
-                            label: 'Статистика',
-                            icon: LucideIcons.chartBar,
-                            isSelected: currentIndex == 0,
-                            onTap: () => onTap(0),
-                          ),
-                          _NavBarIconTab(
-                            label: 'Карта',
-                            icon: LucideIcons.mapPin,
-                            isSelected: currentIndex == 1,
-                            onTap: () => onTap(1),
-                          ),
-                          const SizedBox(width: 64),
-                          _NavBarIconTab(
-                            label: 'Магазин',
-                            icon: LucideIcons.shoppingBag,
-                            isSelected: currentIndex == 3,
-                            onTap: () => onTap(3),
-                          ),
-                          _NavBarIconTab(
-                            label: 'Профиль',
-                            icon: LucideIcons.user,
-                            isSelected: currentIndex == 4,
-                            onTap: () => onTap(4),
-                          ),
-                        ],
-                      ),
-                    ),
+                Expanded(
+                  child: _NavBarItem(
+                    label: 'Статистика',
+                    inactiveIcon: PhosphorIconsRegular.chartBar,
+                    activeIcon: PhosphorIconsFill.chartBar,
+                    isSelected: currentIndex == 0,
+                    activeColor: stage.primary,
+                    onTap: () => onTap(0),
                   ),
                 ),
-                Align(
-                  alignment: .topCenter,
-                  child: _CenterHomeDome(
+                Expanded(
+                  child: _NavBarItem(
+                    label: 'Карта',
+                    inactiveIcon: PhosphorIconsRegular.mapPin,
+                    activeIcon: PhosphorIconsFill.mapPin,
+                    isSelected: currentIndex == 1,
+                    activeColor: stage.primary,
+                    onTap: () => onTap(1),
+                  ),
+                ),
+                Expanded(
+                  child: _CenterHomeItem(
                     isSelected: currentIndex == 2,
+                    stageColor: stage.primary,
                     onTap: () => onTap(2),
+                  ),
+                ),
+                Expanded(
+                  child: _NavBarItem(
+                    label: 'Магазин',
+                    inactiveIcon: PhosphorIconsRegular.shoppingBag,
+                    activeIcon: PhosphorIconsFill.shoppingBag,
+                    isSelected: currentIndex == 3,
+                    activeColor: stage.primary,
+                    onTap: () => onTap(3),
+                  ),
+                ),
+                Expanded(
+                  child: _NavBarItem(
+                    label: 'Профиль',
+                    inactiveIcon: PhosphorIconsRegular.user,
+                    activeIcon: PhosphorIconsFill.user,
+                    isSelected: currentIndex == 4,
+                    activeColor: stage.primary,
+                    onTap: () => onTap(4),
                   ),
                 ),
               ],
@@ -83,95 +77,102 @@ final class const FloatingBottomNavBar({
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
-final class const _CenterHomeDome({
+final class const _CenterHomeItem({
   required final bool isSelected,
+  required final Color stageColor,
   required final VoidCallback onTap,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    selected: isSelected,
-    label: 'Главная',
-    child: Tooltip(
-      message: 'Главная',
-      child: SizedBox(
-        width: 64,
-        height: 64,
-        child: Material(
-          color: isSelected ? EcoColors.inkPrimary : EcoColors.surfaceSubtle,
-          shape: CircleBorder(
-            side: BorderSide(
-              color: isSelected ? EcoColors.inkPrimary : EcoColors.borderMuted,
-              width: 1.5,
-            ),
-          ),
-          elevation: isSelected ? 4 : 1,
-          child: InkWell(
-            onTap: onTap,
-            customBorder: const CircleBorder(),
-            child: Center(
+  Widget build(BuildContext context) {
+    final disableAnimations =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final duration = disableAnimations
+        ? Duration.zero
+        : EcoTheme.motionDuration;
+
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: 'Главная',
+      child: Tooltip(
+        message: 'Главная',
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: const .all(.circular(16)),
+          child: Center(
+            child: AnimatedContainer(
+              duration: duration,
+              curve: EcoTheme.motionCurve,
+              width: 52,
+              height: 52,
+              decoration: BoxDecoration(color: stageColor, shape: .circle),
               child: Icon(
-                LucideIcons.house,
-                size: 26,
-                color: isSelected
-                    ? EcoColors.surfacePrimary
-                    : EcoColors.inkPrimary,
+                isSelected
+                    ? PhosphorIconsFill.house
+                    : PhosphorIconsRegular.house,
+                size: 24,
+                color: EcoColors.surfacePrimary,
               ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
-final class const _NavBarIconTab({
+final class const _NavBarItem({
   required final String label,
-  required final IconData icon,
+  required final IconData inactiveIcon,
+  required final IconData activeIcon,
   required final bool isSelected,
+  required final Color activeColor,
   required final VoidCallback onTap,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    selected: isSelected,
-    label: label,
-    child: Tooltip(
-      message: label,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-        child: Material(
-          color: Colors.transparent,
+  Widget build(BuildContext context) {
+    final color = isSelected ? activeColor : EcoColors.inkSecondary;
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: label,
+      child: Tooltip(
+        message: label,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           child: InkWell(
             onTap: onTap,
-            customBorder: const CircleBorder(),
-            child: Center(
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 160),
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? const Color(0xFFBDBDBD)
-                      : Colors.transparent,
-                  shape: .circle,
-                ),
-                child: Icon(
-                  icon,
+            borderRadius: const .all(.circular(12)),
+            child: Column(
+              mainAxisAlignment: .center,
+              mainAxisSize: .min,
+              children: [
+                Icon(
+                  isSelected ? activeIcon : inactiveIcon,
                   size: 22,
-                  color: isSelected
-                      ? EcoColors.inkPrimary
-                      : const Color(0xFF2B2B2B),
+                  color: color,
                 ),
-              ),
+                const SizedBox(height: 3),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: .ellipsis,
+                  textAlign: .center,
+                  style: EcoTypography.micro.copyWith(
+                    color: color,
+                    fontWeight: isSelected ? .w700 : .w500,
+                    letterSpacing: 0,
+                  ),
+                ),
+              ],
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

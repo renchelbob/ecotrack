@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:ecotrack_mobile/core/network/dio_client.dart';
+import 'package:ecotrack_mobile/core/push/fcm_background_handler.dart';
 import 'package:ecotrack_mobile/core/push/push_provider.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -28,7 +29,7 @@ final class FcmPushProvider({
   StreamSubscription<RemoteMessage>? _fcmForegroundSub;
   StreamSubscription<RemoteMessage>? _fcmTapSub;
   String? _lastRegisteredToken;
-  bool _initialized = false;
+  Future<void>? _initFuture;
   bool _fcmAvailable = false;
 
   FlutterLocalNotificationsPlugin get _notifications =>
@@ -45,11 +46,17 @@ final class FcmPushProvider({
   Stream<String> get onNotificationTapDeepLink => _deepLinkController.stream;
 
   @override
-  Future<void> initialize() async {
-    if (_initialized) {
-      return;
+  Future<void> initialize() {
+    final existing = _initFuture;
+    if (existing != null) {
+      return existing;
     }
-    _initialized = true;
+    final future = _initializeInternal();
+    _initFuture = future;
+    return future;
+  }
+
+  Future<void> _initializeInternal() async {
     await _initLocalNotifications();
     await _initFirebaseMessaging();
   }
@@ -94,6 +101,11 @@ final class FcmPushProvider({
     try {
       if (Firebase.apps.isEmpty) {
         await Firebase.initializeApp();
+      }
+      if (messaging == null) {
+        FirebaseMessaging.onBackgroundMessage(
+          ecoTrackFirebaseBackgroundHandler,
+        );
       }
       final fcm = messaging ?? FirebaseMessaging.instance;
       await fcm.requestPermission();
@@ -215,6 +227,7 @@ final class FcmPushProvider({
     if (client == null) {
       return;
     }
+    await initialize();
     final token = await getDevicePushToken();
     if (token == null || token.length < 8) {
       return;

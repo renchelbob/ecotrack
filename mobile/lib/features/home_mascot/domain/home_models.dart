@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:ecotrack_mobile/core/utils/eco_formatters.dart';
 import 'package:ecotrack_mobile/features/map_activity/domain/map_models.dart';
 import 'package:ecotrack_mobile/features/profile_social/domain/profile_models.dart';
 
@@ -60,7 +61,7 @@ final class const MascotVisualSnapshot({
   }) => switch (mood) {
     .sleepy => 'Зверёк дремлет · Начните шагать, чтобы разбудить его!',
     .neutral || .happy =>
-      'Зверёк бодрствует · До цели дня осталось $remainingCo2Grams г CO₂',
+      'Зверёк бодрствует · До цели дня осталось ${EcoFormatters.formatCo2Grams(remainingCo2Grams)}',
     .thriving =>
       'Дневная цель выполнена ($goalPercent%)! Зверёк гордится вами!',
     .squinting => 'Щекотно! Пойдём гулять?',

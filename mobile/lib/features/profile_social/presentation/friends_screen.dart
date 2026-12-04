@@ -3,13 +3,17 @@ import 'dart:async';
 import 'package:ecotrack_mobile/core/error/eco_error_banner_presenter.dart';
 import 'package:ecotrack_mobile/core/theme/eco_colors.dart';
 import 'package:ecotrack_mobile/core/theme/eco_typography.dart';
+import 'package:ecotrack_mobile/core/utils/eco_formatters.dart';
+import 'package:ecotrack_mobile/core/widgets/eco_grouped_section.dart';
+import 'package:ecotrack_mobile/core/widgets/eco_qr_dialog.dart';
+import 'package:ecotrack_mobile/core/widgets/eco_shimmer.dart';
 import 'package:ecotrack_mobile/features/profile_social/domain/profile_models.dart';
 import 'package:ecotrack_mobile/features/profile_social/presentation/friends_cubit.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
-import 'package:qr_flutter/qr_flutter.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 final class const FriendsScreen({final String? initialInviteCode, super.key})
     extends StatefulWidget {
@@ -38,32 +42,12 @@ final class _FriendsScreenState() extends State<FriendsScreen> {
     super.dispose();
   }
 
-  Future<void> _showMyQrSheet(String friendCode) => showModalBottomSheet<void>(
-    context: context,
-    backgroundColor: EcoColors.surfacePrimary,
-    shape: const RoundedRectangleBorder(
-      borderRadius: .vertical(top: .circular(28)),
-    ),
-    builder: (ctx) => SafeArea(
-      child: Padding(
-        padding: const .all(24),
-        child: Column(
-          mainAxisSize: .min,
-          children: [
-            const Text('Мой QR-код друга', style: EcoTypography.titleMedium),
-            const SizedBox(height: 16),
-            QrImageView(data: friendCode, size: 200),
-            const SizedBox(height: 12),
-            SelectableText(friendCode, style: EcoTypography.headlineLarge),
-            const SizedBox(height: 16),
-            ElevatedButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Закрыть'),
-            ),
-          ],
-        ),
-      ),
-    ),
+  Future<void> _showMyQrSheet(String friendCode) => EcoQrDialog.show(
+    context,
+    title: 'Мой QR-код друга',
+    subtitle: 'Покажите QR-код другу, чтобы добавить его в EcoTrack',
+    qrData: friendCode,
+    copyCode: friendCode,
   );
 
   Future<void> _openQrScanner() async {
@@ -80,104 +64,137 @@ final class _FriendsScreenState() extends State<FriendsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => EcoInlineErrorScope(
-    onInlineError: (_) {
-      return;
-    },
-    child: BlocConsumer<FriendsCubit, FriendsState>(
-      listener: (context, state) {
-        if (state case FriendsLoaded(
-          :final activeError,
-          :final feedbackMessage,
-        )) {
-          if (activeError != null) {
-            EcoErrorBannerPresenter.show(context, activeError);
-            context.read<FriendsCubit>().clearBanner();
-          } else if (feedbackMessage != null) {
-            EcoTopBannerOverlay.instance.showMessage(feedbackMessage);
-            context.read<FriendsCubit>().clearBanner();
-          }
-        }
+  Widget build(BuildContext context) {
+    final stage = EcoStageTheme.stageOf(context);
+    return EcoInlineErrorScope(
+      onInlineError: (_) {
+        return;
       },
-      builder: (context, state) => Scaffold(
-        backgroundColor: EcoColors.surfacePrimary,
-        appBar: AppBar(title: const Text('Друзья')),
-        body: switch (state) {
-          FriendsLoading() => const Center(
-            child: CircularProgressIndicator(color: EcoColors.inkPrimary),
-          ),
-          FriendsFailure(:final error) => Center(
-            child: Padding(
-              padding: const .all(24),
-              child: Column(
-                mainAxisSize: .min,
+      child: BlocConsumer<FriendsCubit, FriendsState>(
+        listener: (context, state) {
+          if (state case FriendsLoaded(
+            :final activeError,
+            :final feedbackMessage,
+          )) {
+            if (activeError != null) {
+              EcoErrorBannerPresenter.show(context, activeError);
+              context.read<FriendsCubit>().clearBanner();
+            } else if (feedbackMessage != null) {
+              EcoTopBannerOverlay.instance.showMessage(feedbackMessage);
+              context.read<FriendsCubit>().clearBanner();
+            }
+          }
+        },
+        builder: (context, state) => Scaffold(
+          backgroundColor: EcoColors.canvas,
+          appBar: AppBar(title: const Text('Друзья')),
+          body: switch (state) {
+            FriendsLoading() => const _FriendsSkeletonView(),
+            FriendsFailure(:final error) => Center(
+              child: Padding(
+                padding: const .all(24),
+                child: Column(
+                  mainAxisSize: .min,
+                  children: [
+                    const Icon(
+                      PhosphorIconsRegular.warningCircle,
+                      size: 40,
+                      color: EcoColors.error,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(error.uiMessageRu, textAlign: .center),
+                    const SizedBox(height: 14),
+                    ElevatedButton(
+                      onPressed: () =>
+                          unawaited(context.read<FriendsCubit>().load()),
+                      child: const Text('Повторить'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            FriendsLoaded() => RefreshIndicator(
+              color: stage.primary,
+              backgroundColor: EcoColors.surfacePrimary,
+              onRefresh: context.read<FriendsCubit>().load,
+              child: ListView(
+                padding: const .fromLTRB(16, 12, 16, 24),
                 children: [
-                  Text(error.uiMessageRu, textAlign: .center),
-                  const SizedBox(height: 14),
-                  ElevatedButton(
-                    onPressed: () =>
-                        unawaited(context.read<FriendsCubit>().load()),
-                    child: const Text('Повторить'),
+                  _AddFriendCard(
+                    overview: state.overview,
+                    controller: _codeController,
+                    isSending: state.isSendingRequest,
+                    inlineError: state.inlineErrorText,
+                    onShowQr: () =>
+                        unawaited(_showMyQrSheet(state.overview.myFriendCode)),
+                    onScanQr: () => unawaited(_openQrScanner()),
+                    onSubmitCode: () => unawaited(
+                      context.read<FriendsCubit>().sendRequest(
+                        _codeController.text,
+                      ),
+                    ),
                   ),
+                  const SizedBox(height: 18),
+                  if (state.overview.incomingRequests.isNotEmpty) ...[
+                    const Padding(
+                      padding: .only(left: 4, bottom: 8),
+                      child: Text(
+                        'Входящие заявки',
+                        style: EcoTypography.sectionTitle,
+                      ),
+                    ),
+                    EcoGroupedSection(
+                      children: [
+                        for (final req in state.overview.incomingRequests)
+                          _IncomingRequestRow(friend: req),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                  ],
+                  const Padding(
+                    padding: .only(left: 4, bottom: 8),
+                    child: Text(
+                      'Мои друзья',
+                      style: EcoTypography.sectionTitle,
+                    ),
+                  ),
+                  if (state.overview.friends.isEmpty)
+                    DecoratedBox(
+                      decoration: const BoxDecoration(
+                        color: EcoColors.surfacePrimary,
+                        borderRadius: .all(.circular(16)),
+                        border: .fromBorderSide(
+                          BorderSide(color: EcoColors.borderHairline),
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const .all(16),
+                        child: Text(
+                          'У вас пока нет друзей. Поделитесь кодом ${state.overview.myFriendCode} или отсканируйте QR!',
+                          style: EcoTypography.body,
+                        ),
+                      ),
+                    )
+                  else
+                    EcoGroupedSection(
+                      children: [
+                        for (final friend in state.overview.friends)
+                          _AcceptedFriendRow(
+                            friend: friend,
+                            isNudging: state.nudgingUserIds.contains(
+                              friend.userId,
+                            ),
+                          ),
+                      ],
+                    ),
                 ],
               ),
             ),
-          ),
-          FriendsLoaded() => RefreshIndicator(
-            color: EcoColors.inkPrimary,
-            onRefresh: context.read<FriendsCubit>().load,
-            child: ListView(
-              padding: const .all(16),
-              children: [
-                _AddFriendCard(
-                  overview: state.overview,
-                  controller: _codeController,
-                  isSending: state.isSendingRequest,
-                  inlineError: state.inlineErrorText,
-                  onShowQr: () =>
-                      unawaited(_showMyQrSheet(state.overview.myFriendCode)),
-                  onScanQr: () => unawaited(_openQrScanner()),
-                  onSubmitCode: () => unawaited(
-                    context.read<FriendsCubit>().sendRequest(
-                      _codeController.text,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                if (state.overview.incomingRequests.isNotEmpty) ...[
-                  const Text(
-                    'Входящие заявки',
-                    style: EcoTypography.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  for (final req in state.overview.incomingRequests) ...[
-                    _IncomingRequestCard(friend: req),
-                    const SizedBox(height: 8),
-                  ],
-                  const SizedBox(height: 10),
-                ],
-                const Text('Мои друзья', style: EcoTypography.titleMedium),
-                const SizedBox(height: 8),
-                if (state.overview.friends.isEmpty)
-                  const Text(
-                    'Пока нет добавленных друзей. Поделитесь своим кодом ECO-XXXX-XXXX.',
-                    style: EcoTypography.bodyMedium,
-                  )
-                else
-                  for (final friend in state.overview.friends) ...[
-                    _AcceptedFriendCard(
-                      friend: friend,
-                      isNudging: state.nudgingUserIds.contains(friend.userId),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-              ],
-            ),
-          ),
-        },
+          },
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 final class const _AddFriendCard({
@@ -192,42 +209,94 @@ final class const _AddFriendCard({
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: const BoxDecoration(
-      color: EcoColors.surfaceCard,
-      borderRadius: .all(.circular(20)),
-      border: .fromBorderSide(
-        BorderSide(color: EcoColors.borderMuted, width: 1.5),
-      ),
+      color: EcoColors.surfacePrimary,
+      borderRadius: .all(.circular(16)),
+      border: .fromBorderSide(BorderSide(color: EcoColors.borderHairline)),
     ),
     child: Padding(
-      padding: const .all(14),
+      padding: const .all(16),
       child: Column(
         crossAxisAlignment: .stretch,
         children: [
-          Text(
-            'Мой код друга: ${overview.myFriendCode}',
-            style: EcoTypography.titleMedium,
-          ),
-          const SizedBox(height: 10),
           Row(
             children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: onShowQr,
-                  icon: const Icon(LucideIcons.qrCode, size: 18),
-                  label: const Text('Показать мой QR'),
-                ),
-              ),
+              const Text('Мой код друга:', style: EcoTypography.caption),
               const SizedBox(width: 8),
               Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: onScanQr,
-                  icon: const Icon(LucideIcons.scanLine, size: 18),
-                  label: const Text('Сканировать QR'),
+                child: InkWell(
+                  onTap: () async {
+                    await Clipboard.setData(
+                      ClipboardData(text: overview.myFriendCode),
+                    );
+                    EcoTopBannerOverlay.instance.showMessage('Скопировано');
+                  },
+                  borderRadius: const .all(.circular(8)),
+                  child: Padding(
+                    padding: const .symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            overview.myFriendCode,
+                            maxLines: 1,
+                            overflow: .ellipsis,
+                            style: EcoTypography.sectionTitle,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        const Icon(
+                          PhosphorIconsRegular.copy,
+                          size: 16,
+                          color: EcoColors.inkSecondary,
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: onShowQr,
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: EcoColors.surfaceMuted,
+                    side: .none,
+                    padding: const .symmetric(horizontal: 10),
+                    shape: const RoundedRectangleBorder(
+                      borderRadius: .all(.circular(12)),
+                    ),
+                  ),
+                  icon: const Icon(PhosphorIconsRegular.qrCode, size: 18),
+                  label: const Text('Мой QR', maxLines: 1, overflow: .ellipsis),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: onScanQr,
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: EcoColors.surfaceMuted,
+                    side: .none,
+                    padding: const .symmetric(horizontal: 10),
+                    shape: const RoundedRectangleBorder(
+                      borderRadius: .all(.circular(12)),
+                    ),
+                  ),
+                  icon: const Icon(PhosphorIconsRegular.scan, size: 18),
+                  label: const Text(
+                    'Сканировать',
+                    maxLines: 1,
+                    overflow: .ellipsis,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
           TextField(
             controller: controller,
             textCapitalization: .characters,
@@ -238,7 +307,7 @@ final class const _AddFriendCard({
               errorMaxLines: 2,
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           ElevatedButton(
             onPressed: isSending ? null : onSubmitCode,
             child: const Text('Отправить заявку'),
@@ -249,114 +318,152 @@ final class const _AddFriendCard({
   );
 }
 
-final class const _IncomingRequestCard({
+final class const _IncomingRequestRow({
   required final FriendProfileSummary friend,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cubit = context.read<FriendsCubit>();
-    return DecoratedBox(
-      decoration: const BoxDecoration(
-        color: EcoColors.surfaceSubtle,
-        borderRadius: .all(.circular(16)),
-        border: .fromBorderSide(
-          BorderSide(color: EcoColors.borderMuted, width: 1.5),
-        ),
-      ),
-      child: Padding(
-        padding: const .all(12),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: .start,
-                children: [
-                  Text(friend.displayName, style: EcoTypography.bodyLarge),
-                  Text(friend.friendCode, style: EcoTypography.labelSmall),
-                ],
-              ),
+    return Padding(
+      padding: const .fromLTRB(16, 12, 8, 12),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: .start,
+              children: [
+                Text(
+                  friend.displayName,
+                  maxLines: 1,
+                  overflow: .ellipsis,
+                  style: EcoTypography.bodyStrong,
+                ),
+                const SizedBox(height: 2),
+                Text(friend.friendCode, style: EcoTypography.caption),
+              ],
             ),
-            TextButton(
-              onPressed: () =>
-                  unawaited(cubit.respond(friend.friendshipId, 'decline')),
-              child: const Text('Отклонить'),
-            ),
-            ElevatedButton(
+          ),
+          const SizedBox(width: 8),
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 40),
+            child: ElevatedButton(
               onPressed: () =>
                   unawaited(cubit.respond(friend.friendshipId, 'accept')),
+              style: ElevatedButton.styleFrom(
+                minimumSize: const Size(76, 40),
+                padding: const .symmetric(horizontal: 14),
+                shape: const RoundedRectangleBorder(
+                  borderRadius: .all(.circular(10)),
+                ),
+              ),
               child: const Text('Принять'),
             ),
-          ],
-        ),
+          ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            child: IconButton(
+              tooltip: 'Отклонить заявку',
+              onPressed: () =>
+                  unawaited(cubit.respond(friend.friendshipId, 'decline')),
+              icon: const Icon(
+                PhosphorIconsRegular.x,
+                size: 18,
+                color: EcoColors.inkSecondary,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-final class const _AcceptedFriendCard({
+final class const _AcceptedFriendRow({
   required final FriendProfileSummary friend,
   required final bool isNudging,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cubit = context.read<FriendsCubit>();
-    return DecoratedBox(
-      decoration: const BoxDecoration(
-        color: EcoColors.surfaceCard,
-        borderRadius: .all(.circular(20)),
-        border: .fromBorderSide(
-          BorderSide(color: EcoColors.borderMuted, width: 1.5),
-        ),
-      ),
-      child: Padding(
-        padding: const .all(14),
-        child: Column(
-          crossAxisAlignment: .stretch,
-          children: [
-            Row(
+    final stage = EcoStageTheme.stageOf(context);
+    final weeklyGrams = friend.weeklyCo2SavedGrams;
+    final statsPart = friend.isStatsVisibleToFriends && weeklyGrams != null
+        ? '${EcoFormatters.formatCo2Grams(weeklyGrams)} за нед.'
+        : 'Статистика скрыта';
+    final metaLine =
+        '${EcoFormatters.formatInt(friend.currentStreakDays)}${EcoFormatters.nbsp}дн. подряд · $statsPart';
+
+    return Padding(
+      padding: const .fromLTRB(16, 12, 8, 12),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 40,
+            height: 40,
+            child: DecoratedBox(
+              decoration: BoxDecoration(color: stage.softTint, shape: .circle),
+              child: Icon(
+                PhosphorIconsRegular.user,
+                size: 20,
+                color: stage.primary,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: .start,
               children: [
-                const CircleAvatar(
-                  backgroundColor: EcoColors.surfaceSubtle,
-                  child: Icon(LucideIcons.user, color: EcoColors.inkPrimary),
+                Text(
+                  friend.displayName,
+                  maxLines: 1,
+                  overflow: .ellipsis,
+                  style: EcoTypography.bodyStrong,
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: .start,
-                    children: [
-                      Text(friend.displayName, style: EcoTypography.bodyLarge),
-                      Text(
-                        'Стрик ${friend.currentStreakDays} дн · Неделя: ${friend.weeklyCo2SavedGrams} г CO₂',
-                        style: EcoTypography.labelSmall,
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  onPressed: () => unawaited(cubit.removeFriend(friend.userId)),
-                  tooltip: 'Удалить из друзей',
-                  icon: const Icon(
-                    LucideIcons.userMinus,
-                    size: 18,
-                    color: EcoColors.inkSecondary,
-                  ),
+                const SizedBox(height: 2),
+                Text(
+                  metaLine,
+                  maxLines: 2,
+                  overflow: .ellipsis,
+                  style: EcoTypography.caption,
                 ),
               ],
             ),
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
+          ),
+          const SizedBox(width: 6),
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            child: IconButton(
+              tooltip: friend.canSendWakeupNudgeToday
+                  ? 'Разбудить зверька'
+                  : 'Зверёк уже разбужен сегодня',
               onPressed: friend.canSendWakeupNudgeToday && !isNudging
                   ? () => unawaited(cubit.sendNudge(friend.userId))
                   : null,
-              icon: const Icon(LucideIcons.bell, size: 16),
-              label: Text(
+              icon: Icon(
                 friend.canSendWakeupNudgeToday
-                    ? 'Разбудить зверька'
-                    : 'Зверёк уже разбужен сегодня',
+                    ? PhosphorIconsRegular.bellRinging
+                    : PhosphorIconsFill.bell,
+                size: 20,
+                color: friend.canSendWakeupNudgeToday
+                    ? stage.primary
+                    : EcoColors.inkTertiary,
               ),
             ),
-          ],
-        ),
+          ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            child: IconButton(
+              onPressed: () => unawaited(cubit.removeFriend(friend.userId)),
+              tooltip: 'Удалить из друзей',
+              icon: const Icon(
+                PhosphorIconsRegular.userMinus,
+                size: 19,
+                color: EcoColors.inkSecondary,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -383,13 +490,19 @@ final class _QrScannerSheetState() extends State<_QrScannerSheet> {
                 const Expanded(
                   child: Text(
                     'Наведите камеру на QR-код друга',
-                    style: EcoTypography.titleMedium,
+                    style: EcoTypography.sectionTitle,
                   ),
                 ),
-                IconButton(
-                  tooltip: 'Закрыть сканер',
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(LucideIcons.x),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  child: IconButton(
+                    tooltip: 'Закрыть сканер',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(PhosphorIconsRegular.x),
+                  ),
                 ),
               ],
             ),
@@ -409,5 +522,17 @@ final class _QrScannerSheetState() extends State<_QrScannerSheet> {
         ],
       ),
     ),
+  );
+}
+
+final class const _FriendsSkeletonView() extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => ListView(
+    padding: const .all(16),
+    children: const [
+      EcoShimmerBox(height: 220, borderRadius: .all(.circular(16))),
+      SizedBox(height: 16),
+      EcoShimmerBox(height: 160, borderRadius: .all(.circular(16))),
+    ],
   );
 }

@@ -5,6 +5,7 @@ import 'package:ecotrack_mobile/core/error/app_error.dart';
 import 'package:ecotrack_mobile/core/error/eco_error_banner_presenter.dart';
 import 'package:ecotrack_mobile/core/router/app_router.dart';
 import 'package:ecotrack_mobile/core/sync/sync_status_cubit.dart';
+import 'package:ecotrack_mobile/core/theme/eco_colors.dart';
 import 'package:ecotrack_mobile/core/theme/eco_theme.dart';
 import 'package:ecotrack_mobile/features/auth_fz152/domain/auth_models.dart';
 import 'package:ecotrack_mobile/features/auth_fz152/presentation/auth_bloc.dart';
@@ -165,7 +166,9 @@ final class _EcoTrackAppState()
   StreamSubscription<String>? _deepLinkSub;
   StreamSubscription<AuthState>? _authStateSub;
   bool _isCheckingGateSession = false;
+  bool _pendingEpochReset = false;
   DateTime? _lastGateCheckAt;
+  String? _lastUserId;
   int _sessionEpoch = 0;
 
   @override
@@ -186,9 +189,10 @@ final class _EcoTrackAppState()
           onSessionCleared: () => _onSessionCleared(deps),
         );
 
-    _authStateSub = _authBloc.stream.listen((_) {
-      _isCheckingGateSession = false;
-    });
+    _lastUserId = _extractUserId(_authBloc.state);
+    _authStateSub = _authBloc.stream.listen(
+      (nextState) => _onAuthStateChanged(deps, nextState),
+    );
 
     deps.sessionCallbacks.onForceLogout = () {
       _authBloc.add(const AuthForceLogoutRequested());
@@ -266,17 +270,79 @@ final class _EcoTrackAppState()
   }
 
   ({AuthRouterListenable listenable, GoRouter router}) _buildRouter(
-    AppDependencies deps,
-  ) {
+    AppDependencies deps, {
+    String initialLocation = '/home',
+  }) {
     final listenable = AuthRouterListenable(_authBloc);
     final router = AppRouter.createRouter(
       authBloc: _authBloc,
       refreshListenable: listenable,
+      initialLocation: initialLocation,
       onRequestStepsPermission: deps.stepSensorBridge.requestPermissions,
       onRequestGpsPermission:
           deps.gpsForegroundService.checkAndRequestPermission,
     );
     return (listenable: listenable, router: router);
+  }
+
+  static String? _extractUserId(AuthState state) => switch (state) {
+    AuthAuthenticated(:final profile) => profile.id,
+    AuthGooglePhoneRequired(:final profile) => profile.id,
+    AuthConsentResolutionRequired(:final profile) => profile.id,
+    AuthInitial() ||
+    AuthOnboardingRequired() ||
+    AuthUnauthenticated() ||
+    AuthAuthenticating() ||
+    AuthError() => null,
+  };
+
+  void _onAuthStateChanged(AppDependencies deps, AuthState nextState) {
+    _isCheckingGateSession = false;
+    final nextUserId = _extractUserId(nextState);
+    final userChanged =
+        nextUserId != null && _lastUserId != null && nextUserId != _lastUserId;
+    if (nextUserId != null) {
+      _lastUserId = nextUserId;
+    }
+
+    final isSignedOut =
+        nextState is AuthUnauthenticated || nextState is AuthOnboardingRequired;
+    final shouldResetEpoch = (_pendingEpochReset && isSignedOut) || userChanged;
+    if (!shouldResetEpoch) {
+      return;
+    }
+    _pendingEpochReset = false;
+    if (isSignedOut) {
+      _lastUserId = null;
+    }
+    _resetSessionRouterAndEpoch(
+      deps,
+      initialLocation: isSignedOut ? '/onboarding?step=3' : '/home',
+    );
+  }
+
+  void _resetSessionRouterAndEpoch(
+    AppDependencies deps, {
+    required String initialLocation,
+  }) {
+    if (!mounted) {
+      return;
+    }
+    final retired = (router: _router, listenable: _routerListenable);
+    _retiredRouters.add(retired);
+    final (:listenable, :router) = _buildRouter(
+      deps,
+      initialLocation: initialLocation,
+    );
+    _routerListenable = listenable;
+    _router = router;
+    setState(() => _sessionEpoch += 1);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_retiredRouters.remove(retired)) {
+        retired.router.dispose();
+        retired.listenable.dispose();
+      }
+    });
   }
 
   void _disposeRetiredRouters() {
@@ -288,6 +354,7 @@ final class _EcoTrackAppState()
   }
 
   Future<void> _onSessionCleared(AppDependencies deps) async {
+    _pendingEpochReset = true;
     await deps.stepSensorBridge.stopLivePedometer();
     await deps.gpsForegroundService.stopTracking(
       flushPending: false,
@@ -298,20 +365,6 @@ final class _EcoTrackAppState()
     deps.stepSensorBridge.resetSessionState();
     await deps.gpsForegroundService.resetSessionState();
     _syncStatusCubit.reset();
-    if (mounted) {
-      final retired = (router: _router, listenable: _routerListenable);
-      _retiredRouters.add(retired);
-      final (:listenable, :router) = _buildRouter(deps);
-      _routerListenable = listenable;
-      _router = router;
-      setState(() => _sessionEpoch += 1);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_retiredRouters.remove(retired)) {
-          retired.router.dispose();
-          retired.listenable.dispose();
-        }
-      });
-    }
   }
 
   @override
@@ -399,16 +452,36 @@ final class _EcoTrackAppState()
             create: (_) => VehicleCubit(deps.profileRepository),
           ),
         ],
-        child: MaterialApp.router(
-          title: 'EcoTrack',
-          debugShowCheckedModeBanner: false,
-          theme: EcoTheme.lightTheme,
-          routerConfig: _router,
-          locale: const Locale('ru', 'RU'),
-          supportedLocales: const [Locale('ru', 'RU')],
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
-          builder: (context, child) =>
-              EcoTopBannerHost(child: child ?? const SizedBox.shrink()),
+        child: BlocBuilder<AuthBloc, AuthState>(
+          builder: (context, authState) {
+            final lifetimeCo2Grams = switch (authState) {
+              AuthAuthenticated(:final profile) =>
+                profile.lifetimeCo2SavedGrams,
+              AuthGooglePhoneRequired(:final profile) =>
+                profile.lifetimeCo2SavedGrams,
+              AuthConsentResolutionRequired(:final profile) =>
+                profile.lifetimeCo2SavedGrams,
+              AuthInitial() ||
+              AuthOnboardingRequired() ||
+              AuthUnauthenticated() ||
+              AuthAuthenticating() ||
+              AuthError() => 0,
+            };
+            final stage = EcoStage.fromLifetimeCo2Grams(lifetimeCo2Grams);
+            return MaterialApp.router(
+              title: 'EcoTrack',
+              debugShowCheckedModeBanner: false,
+              theme: EcoTheme.themeForStage(stage),
+              themeAnimationDuration: EcoTheme.motionDuration,
+              themeAnimationCurve: EcoTheme.motionCurve,
+              routerConfig: _router,
+              locale: const Locale('ru', 'RU'),
+              supportedLocales: const [Locale('ru', 'RU')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              builder: (context, child) =>
+                  EcoTopBannerHost(child: child ?? const SizedBox.shrink()),
+            );
+          },
         ),
       ),
     );

@@ -5,7 +5,7 @@ import 'package:ecotrack_mobile/features/profile_social/domain/profile_models.da
 enum ShopItemType(final String wireName, final String labelRu) {
   partnerCoupon('partner_coupon', 'Промокод партнёра'),
   partnerQr('partner_qr', 'QR-купон'),
-  virtualStreakFreeze('virtual_streak_freeze', 'Заморозка стрика'),
+  virtualStreakFreeze('virtual_streak_freeze', 'Заморозка серии'),
   virtualEcoDonation('virtual_eco_donation', 'Эко-донат'),
   mascotAccessory('mascot_accessory', 'Гардероб зверька');
 

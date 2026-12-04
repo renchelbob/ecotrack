@@ -2,88 +2,102 @@ import 'package:ecotrack_mobile/core/theme/eco_colors.dart';
 import 'package:material_ui/material_ui.dart';
 
 abstract final class const EcoTypography._() {
-  static const String fontFamily = 'Inter';
-  static const List<String> fontFamilyFallback = ['Roboto', 'SF Pro Text'];
+  static const String fontFamily = 'Onest';
   static const List<FontFeature> _tabularFeatures = [
     FontFeature.tabularFigures(),
   ];
 
   static const TextStyle displayHero = TextStyle(
     fontFamily: fontFamily,
-    fontFamilyFallback: fontFamilyFallback,
-    fontSize: 32,
-    fontWeight: FontWeight.w800,
-    height: 38 / 32,
+    fontSize: 30,
+    fontWeight: .w700,
+    height: 36 / 30,
+    letterSpacing: -0.6,
     color: EcoColors.inkPrimary,
     fontFeatures: _tabularFeatures,
   );
 
-  static const TextStyle headlineLarge = TextStyle(
+  static const TextStyle headline = TextStyle(
     fontFamily: fontFamily,
-    fontFamilyFallback: fontFamilyFallback,
-    fontSize: 24,
-    fontWeight: FontWeight.w700,
-    height: 30 / 24,
+    fontSize: 22,
+    fontWeight: .w700,
+    height: 28 / 22,
+    letterSpacing: -0.33,
     color: EcoColors.inkPrimary,
     fontFeatures: _tabularFeatures,
   );
 
-  static const TextStyle titleMedium = TextStyle(
+  static const TextStyle sectionTitle = TextStyle(
     fontFamily: fontFamily,
-    fontFamilyFallback: fontFamilyFallback,
-    fontSize: 18,
-    fontWeight: FontWeight.w700,
-    height: 24 / 18,
+    fontSize: 17,
+    fontWeight: .w600,
+    height: 22 / 17,
+    letterSpacing: -0.17,
     color: EcoColors.inkPrimary,
     fontFeatures: _tabularFeatures,
   );
 
-  static const TextStyle bodyLarge = TextStyle(
+  static const TextStyle body = TextStyle(
     fontFamily: fontFamily,
-    fontFamilyFallback: fontFamilyFallback,
-    fontSize: 16,
-    fontWeight: FontWeight.w500,
-    height: 22 / 16,
+    fontSize: 15,
+    fontWeight: .w400,
+    height: 21 / 15,
     color: EcoColors.inkPrimary,
     fontFeatures: _tabularFeatures,
   );
 
-  static const TextStyle bodyMedium = TextStyle(
+  static const TextStyle bodyStrong = TextStyle(
     fontFamily: fontFamily,
-    fontFamilyFallback: fontFamilyFallback,
-    fontSize: 14,
-    fontWeight: FontWeight.w400,
-    height: 20 / 14,
+    fontSize: 15,
+    fontWeight: .w500,
+    height: 21 / 15,
     color: EcoColors.inkPrimary,
     fontFeatures: _tabularFeatures,
   );
 
-  static const TextStyle labelSmall = TextStyle(
+  static const TextStyle caption = TextStyle(
     fontFamily: fontFamily,
-    fontFamilyFallback: fontFamilyFallback,
-    fontSize: 12,
-    fontWeight: FontWeight.w600,
-    height: 16 / 12,
+    fontSize: 13,
+    fontWeight: .w400,
+    height: 18 / 13,
     color: EcoColors.inkSecondary,
     fontFeatures: _tabularFeatures,
   );
 
+  static const TextStyle micro = TextStyle(
+    fontFamily: fontFamily,
+    fontSize: 11,
+    fontWeight: .w600,
+    height: 14 / 11,
+    letterSpacing: 0.11,
+    color: EcoColors.inkSecondary,
+    fontFeatures: _tabularFeatures,
+  );
+
+  // Compatibility token getters mapped to the canonical Onest scale
+  static const TextStyle headlineLarge = headline;
+  static const TextStyle titleMedium = sectionTitle;
+  static const TextStyle bodyLarge = bodyStrong;
+  static const TextStyle bodyMedium = body;
+  static const TextStyle labelSmall = caption;
+
   static const TextStyle tabularMetric = TextStyle(
     fontFamily: fontFamily,
-    fontFamilyFallback: fontFamilyFallback,
-    fontSize: 20,
-    fontWeight: FontWeight.w700,
-    height: 24 / 20,
+    fontSize: 22,
+    fontWeight: .w700,
+    height: 28 / 22,
+    letterSpacing: -0.33,
     color: EcoColors.inkPrimary,
     fontFeatures: _tabularFeatures,
   );
 
   static const TextTheme textTheme = TextTheme(
     displaySmall: displayHero,
-    headlineLarge: headlineLarge,
-    titleMedium: titleMedium,
-    bodyLarge: bodyLarge,
-    bodyMedium: bodyMedium,
-    labelSmall: labelSmall,
+    headlineLarge: headline,
+    titleMedium: sectionTitle,
+    bodyLarge: bodyStrong,
+    bodyMedium: body,
+    bodySmall: caption,
+    labelSmall: micro,
   );
 }

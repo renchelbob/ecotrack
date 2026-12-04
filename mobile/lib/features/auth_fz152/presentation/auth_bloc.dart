@@ -104,22 +104,42 @@ final class AuthBloc(
 
   StreamSubscription<UserProfile>? _profileSub;
   StreamSubscription<void>? _sessionEndedSub;
-  bool _isClearingSession = false;
+  Future<void>? _activeClearFuture;
 
-  Future<void> _clearLocalSessionOnly() async {
-    if (_isClearingSession) {
+  Future<void> _runDedupedCleanup(Future<void> Function() action) async {
+    final active = _activeClearFuture;
+    if (active != null) {
+      await active;
       return;
     }
-    _isClearingSession = true;
+    final completer = Completer<void>();
+    _activeClearFuture = completer.future;
     try {
-      await onSessionCleared?.call();
-      if (_authRepo case final AuthSessionNotifier clearer) {
-        await clearer.clearLocalSessionOnly();
-      } else {
-        await _profileRepo.clearAllLocalUserData();
-      }
+      await action();
     } finally {
-      _isClearingSession = false;
+      _activeClearFuture = null;
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+    }
+  }
+
+  Future<void> _waitForActiveCleanup() async {
+    final active = _activeClearFuture;
+    if (active != null) {
+      await active;
+    }
+  }
+
+  Future<void> _clearLocalSessionOnly() =>
+      _runDedupedCleanup(_clearLocalSessionOnlyInternal);
+
+  Future<void> _clearLocalSessionOnlyInternal() async {
+    await onSessionCleared?.call();
+    if (_authRepo case final AuthSessionNotifier clearer) {
+      await clearer.clearLocalSessionOnly();
+    } else {
+      await _profileRepo.clearAllLocalUserData();
     }
   }
 
@@ -127,6 +147,7 @@ final class AuthBloc(
     AuthSessionChecked event,
     Emitter<AuthState> emit,
   ) async {
+    await _waitForActiveCleanup();
     final result = await _authRepo.restoreSession();
     switch (result) {
       case Ok(value: final session):
@@ -167,6 +188,7 @@ final class AuthBloc(
     AuthOAuthRequested event,
     Emitter<AuthState> emit,
   ) async {
+    await _waitForActiveCleanup();
     emit(AuthAuthenticating(event.provider));
     final result = await _authRepo.signInWithOAuth(
       provider: event.provider,
@@ -327,30 +349,29 @@ final class AuthBloc(
     AuthLogoutRequested event,
     Emitter<AuthState> emit,
   ) async {
-    if (_isClearingSession) {
-      return;
-    }
-    _isClearingSession = true;
-    try {
+    await _runDedupedCleanup(() async {
       await onSessionCleared?.call();
       await _authRepo.logout();
       emit(const AuthUnauthenticated());
-    } finally {
-      _isClearingSession = false;
-    }
+    });
   }
 
   Future<void> _onForceLogoutRequested(
     AuthForceLogoutRequested event,
     Emitter<AuthState> emit,
   ) async {
-    if (_isClearingSession ||
-        state is AuthUnauthenticated ||
-        state is AuthOnboardingRequired) {
+    final active = _activeClearFuture;
+    if (active != null) {
+      await active;
       return;
     }
-    await _clearLocalSessionOnly();
-    emit(const AuthUnauthenticated());
+    if (state is AuthUnauthenticated || state is AuthOnboardingRequired) {
+      return;
+    }
+    await _runDedupedCleanup(() async {
+      await _clearLocalSessionOnlyInternal();
+      emit(const AuthUnauthenticated());
+    });
   }
 
   void _onBannerDismissed(AuthBannerDismissed event, Emitter<AuthState> emit) {
@@ -414,13 +435,18 @@ final class AuthBloc(
     AuthExternalLogoutObserved event,
     Emitter<AuthState> emit,
   ) async {
-    if (_isClearingSession ||
-        state is AuthUnauthenticated ||
-        state is AuthOnboardingRequired) {
+    final active = _activeClearFuture;
+    if (active != null) {
+      await active;
       return;
     }
-    await onSessionCleared?.call();
-    emit(const AuthUnauthenticated());
+    if (state is AuthUnauthenticated || state is AuthOnboardingRequired) {
+      return;
+    }
+    await _runDedupedCleanup(() async {
+      await onSessionCleared?.call();
+      emit(const AuthUnauthenticated());
+    });
   }
 
   Future<void> _emitResolvedUser(

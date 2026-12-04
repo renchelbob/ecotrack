@@ -128,8 +128,8 @@ class MainActivity : FlutterFragmentActivity() {
         val expectedUri = Uri.parse(expectedRaw)
         val schemeMatches = data.scheme.equals(expectedUri.scheme, ignoreCase = true)
         val hostMatches = (data.host ?: "").equals(expectedUri.host ?: "", ignoreCase = true)
-        val dataPath = (data.path ?: "").trimEnd('/')
-        val expectedPath = (expectedUri.path ?: "").trimEnd('/')
+        val dataPath = (data.path ?: "").trim('/')
+        val expectedPath = (expectedUri.path ?: "").trim('/')
         if (!schemeMatches || !hostMatches || dataPath != expectedPath) {
             return
         }

@@ -706,7 +706,7 @@ final class MapActivityBloc(
                   selectedPoint: latestDetail,
                 ),
                 feedbackMessage: value.pointsRewarded > 0
-                    ? 'Отчёт учтён! Начислено +${value.pointsRewarded} ★'
+                    ? 'Отчёт учтён! Начислено +${value.pointsRewarded} эко-баллов'
                     : 'Статус пункта РСО обновлён',
               ),
             );

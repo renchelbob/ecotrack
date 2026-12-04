@@ -36,6 +36,7 @@ final class AppRouter._() {
   static GoRouter createRouter({
     required AuthBloc authBloc,
     required AuthRouterListenable refreshListenable,
+    String initialLocation = '/home',
     Future<bool> Function()? onRequestStepsPermission,
     Future<bool> Function()? onRequestGpsPermission,
     GlobalKey<NavigatorState>? navigatorKey,
@@ -43,7 +44,7 @@ final class AppRouter._() {
     final rootKey = navigatorKey ?? GlobalKey<NavigatorState>();
     return GoRouter(
       navigatorKey: rootKey,
-      initialLocation: '/home',
+      initialLocation: initialLocation,
       refreshListenable: refreshListenable,
       redirect: (context, state) => _handleRedirect(authBloc.state, state),
       routes: [
@@ -99,6 +100,12 @@ final class AppRouter._() {
                       path: 'history',
                       parentNavigatorKey: rootKey,
                       builder: (_, _) => const ActivityHistoryDrilldownScreen(),
+                    ),
+                    GoRoute(
+                      path: 'equivalents',
+                      parentNavigatorKey: rootKey,
+                      builder: (_, _) =>
+                          const EquivalentsDrilldownScreen(kind: 'forest'),
                     ),
                     GoRoute(
                       path: 'equivalents/:kind',

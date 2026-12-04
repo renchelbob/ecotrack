@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:ecotrack_mobile/core/error/app_error.dart';
 import 'package:ecotrack_mobile/core/theme/eco_colors.dart';
+import 'package:ecotrack_mobile/core/theme/eco_theme.dart';
 import 'package:ecotrack_mobile/core/theme/eco_typography.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 final class EcoTopBannerOverlay._() {
   static final EcoTopBannerOverlay instance = EcoTopBannerOverlay._();
@@ -66,19 +68,18 @@ final class const EcoInlineErrorCallout({
       const Padding(
         padding: .only(top: 2),
         child: Icon(
-          Icons.warning_amber_rounded,
+          PhosphorIconsRegular.warningCircle,
           size: 16,
-          color: EcoColors.inkPrimary,
+          color: EcoColors.error,
         ),
       ),
       const SizedBox(width: 8),
       Expanded(
         child: Text(
           error.uiMessageRu,
-          style: EcoTypography.labelSmall.copyWith(
-            fontSize: 12,
-            fontWeight: .w700,
-            color: EcoColors.inkPrimary,
+          style: EcoTypography.caption.copyWith(
+            fontWeight: .w500,
+            color: EcoColors.error,
           ),
         ),
       ),
@@ -90,9 +91,9 @@ final class const EcoInlineErrorCallout({
             onPressed: retry,
             child: Text(
               'Повторить',
-              style: EcoTypography.labelSmall.copyWith(
+              style: EcoTypography.caption.copyWith(
                 color: EcoColors.inkPrimary,
-                fontWeight: .w700,
+                fontWeight: .w600,
               ),
             ),
           ),
@@ -181,11 +182,18 @@ final class const EcoTopBannerHost({
   State<EcoTopBannerHost> createState() => _EcoTopBannerHostState();
 }
 
-final class _EcoTopBannerHostState() extends State<EcoTopBannerHost> {
+final class _EcoTopBannerHostState()
+    extends State<EcoTopBannerHost>
+    with SingleTickerProviderStateMixin {
   static const Duration _bannerDuration = .new(milliseconds: 4000);
+  static const Duration _animDuration = EcoTheme.motionDuration;
+
+  late final AnimationController _controller;
+  late final Animation<double> _fadeAnimation;
+  late final Animation<Offset> _slideAnimation;
 
   Timer? _dismissTimer;
-  AppError? _activeError;
+  AppError? _renderedError;
   late ValueNotifier<AppError?> _listenedNotifier;
 
   EcoTopBannerOverlay get _overlay =>
@@ -194,12 +202,39 @@ final class _EcoTopBannerHostState() extends State<EcoTopBannerHost> {
   @override
   void initState() {
     super.initState();
+    _controller = AnimationController(vsync: this, duration: _animDuration)
+      ..addStatusListener((status) {
+        if (status == .dismissed &&
+            _listenedNotifier.value == null &&
+            mounted) {
+          setState(() => _renderedError = null);
+        }
+      });
+    _fadeAnimation = CurvedAnimation(
+      parent: _controller,
+      curve: EcoTheme.motionCurve,
+      reverseCurve: Curves.easeInCubic,
+    );
+    _slideAnimation = Tween<Offset>(
+      begin: const Offset(0, -0.25),
+      end: Offset.zero,
+    ).animate(_fadeAnimation);
+
     _listenedNotifier = _overlay.currentBannerError;
     _listenedNotifier.addListener(_handleBannerChanged);
-    _activeError = _listenedNotifier.value;
-    if (_activeError != null) {
+    _renderedError = _listenedNotifier.value;
+    if (_renderedError != null) {
+      _controller.value = 1.0;
       _scheduleDismiss();
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disableAnimations =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    _controller.duration = disableAnimations ? Duration.zero : _animDuration;
   }
 
   @override
@@ -210,11 +245,7 @@ final class _EcoTopBannerHostState() extends State<EcoTopBannerHost> {
       _listenedNotifier.removeListener(_handleBannerChanged);
       _listenedNotifier = nextNotifier;
       _listenedNotifier.addListener(_handleBannerChanged);
-      _dismissTimer?.cancel();
-      _activeError = _listenedNotifier.value;
-      if (_activeError != null) {
-        _scheduleDismiss();
-      }
+      _handleBannerChanged();
     }
   }
 
@@ -224,9 +255,19 @@ final class _EcoTopBannerHostState() extends State<EcoTopBannerHost> {
     if (!mounted) {
       return;
     }
-    setState(() => _activeError = nextError);
     if (nextError != null) {
+      setState(() => _renderedError = nextError);
+      _controller.forward(from: 0.0);
       _scheduleDismiss();
+      return;
+    }
+    if (_renderedError != null) {
+      if (_controller.duration == Duration.zero) {
+        _controller.reset();
+        setState(() => _renderedError = null);
+      } else {
+        _controller.reverse();
+      }
     }
   }
 
@@ -239,26 +280,33 @@ final class _EcoTopBannerHostState() extends State<EcoTopBannerHost> {
   void dispose() {
     _dismissTimer?.cancel();
     _listenedNotifier.removeListener(_handleBannerChanged);
+    _controller.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final activeError = _activeError;
+    final rendered = _renderedError;
     return Stack(
       children: [
         widget.child,
-        if (activeError != null)
+        if (rendered != null)
           Positioned(
-            top: 0,
+            top: 8,
             left: 16,
             right: 16,
             child: SafeArea(
               bottom: false,
-              child: _EcoTopBannerCard(
-                error: activeError,
-                onDismiss: _overlay.dismiss,
-                onRetry: _overlay.currentOnRetry,
+              child: SlideTransition(
+                position: _slideAnimation,
+                child: FadeTransition(
+                  opacity: _fadeAnimation,
+                  child: _EcoTopBannerCard(
+                    error: rendered,
+                    onDismiss: _overlay.dismiss,
+                    onRetry: _overlay.currentOnRetry,
+                  ),
+                ),
               ),
             ),
           ),
@@ -275,74 +323,91 @@ final class const _EcoTopBannerCard({
   @override
   Widget build(BuildContext context) {
     final isOfflinePill = error.clientAction == ClientErrorAction.queueRetry;
-    return Material(
-      color: Colors.transparent,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: isOfflinePill
-              ? EcoColors.surfaceSubtle
-              : EcoColors.surfacePrimary,
-          borderRadius: const .all(.circular(20)),
-          border: const .fromBorderSide(
-            BorderSide(color: EcoColors.inkPrimary, width: 1.5),
+    final isInfoPill = error.code == 'INFO_BANNER';
+    final stage = EcoStageTheme.stageOf(context);
+    final bgColor = isInfoPill
+        ? EcoColors.surfacePrimary
+        : (isOfflinePill ? EcoColors.surfaceMuted : EcoColors.errorTint);
+    final borderColor = isInfoPill
+        ? stage.primary
+        : (isOfflinePill ? EcoColors.borderHairline : EcoColors.error);
+    final accentColor = isInfoPill
+        ? stage.primary
+        : (isOfflinePill ? EcoColors.inkPrimary : EcoColors.error);
+    final icon = isInfoPill
+        ? PhosphorIconsFill.checkCircle
+        : (isOfflinePill
+              ? PhosphorIconsRegular.cloudSlash
+              : PhosphorIconsRegular.warningCircle);
+
+    return Semantics(
+      liveRegion: true,
+      container: true,
+      child: Material(
+        color: Colors.transparent,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: bgColor,
+            borderRadius: const .all(.circular(16)),
+            border: .fromBorderSide(BorderSide(color: borderColor)),
           ),
-        ),
-        child: Padding(
-          padding: const .symmetric(horizontal: 12, vertical: 8),
-          child: Row(
-            children: [
-              Icon(
-                isOfflinePill ? Icons.cloud_off : Icons.error_outline,
-                color: EcoColors.inkPrimary,
-                size: 20,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  error.uiMessageRu,
-                  style: EcoTypography.bodyMedium.copyWith(
-                    color: EcoColors.inkPrimary,
-                    fontWeight: .w600,
+          child: Padding(
+            padding: const .symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              children: [
+                Icon(icon, color: accentColor, size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    error.uiMessageRu,
+                    style: EcoTypography.bodyStrong.copyWith(
+                      color: EcoColors.inkPrimary,
+                      fontSize: 14,
+                    ),
                   ),
                 ),
-              ),
-              if (onRetry case final retry?) ...[
-                const SizedBox(width: 4),
+                if (onRetry case final retry?) ...[
+                  const SizedBox(width: 4),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    child: TextButton(
+                      onPressed: () {
+                        onDismiss();
+                        retry();
+                      },
+                      child: Text(
+                        'Повторить',
+                        style: EcoTypography.caption.copyWith(
+                          color: accentColor,
+                          fontWeight: .w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
                 ConstrainedBox(
                   constraints: const BoxConstraints(
                     minWidth: 48,
                     minHeight: 48,
                   ),
-                  child: TextButton(
-                    onPressed: () {
-                      onDismiss();
-                      retry();
-                    },
-                    child: Text(
-                      'Повторить',
-                      style: EcoTypography.labelSmall.copyWith(
-                        color: EcoColors.inkPrimary,
-                        fontWeight: .w700,
+                  child: Semantics(
+                    button: true,
+                    label: 'Закрыть уведомление',
+                    child: IconButton(
+                      onPressed: onDismiss,
+                      icon: const Icon(
+                        PhosphorIconsRegular.x,
+                        color: EcoColors.inkSecondary,
+                        size: 18,
                       ),
                     ),
                   ),
                 ),
               ],
-              ConstrainedBox(
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                child: Semantics(
-                  label: 'Закрыть уведомление',
-                  child: IconButton(
-                    onPressed: onDismiss,
-                    icon: const Icon(
-                      Icons.close,
-                      color: EcoColors.inkPrimary,
-                      size: 18,
-                    ),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),

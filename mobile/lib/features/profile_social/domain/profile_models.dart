@@ -5,7 +5,7 @@ import 'package:ecotrack_mobile/features/map_activity/domain/map_models.dart';
 enum AuthProviderType(final String wireName, final String displayNameRu) {
   yandex('yandex', 'Яндекс ID'),
   vk('vk', 'VK ID'),
-  google('google', 'Google · Лаб. режим');
+  google('google', 'Google');
 
   static AuthProviderType fromWire(String? raw) => switch (raw) {
     'vk' => .vk,

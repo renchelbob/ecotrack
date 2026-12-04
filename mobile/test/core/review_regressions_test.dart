@@ -1859,6 +1859,65 @@ void main() {
           equals(<String, Object?>{'avatar_url': null}),
         );
       });
+
+      test('AuthBloc deduplicates concurrent logout and forceLogout cleanup before emitting AuthUnauthenticated', () async {
+        SharedPreferences.setMockInitialValues(<String, Object>{
+          'ecotrack_onboarding_seen': true,
+        });
+        final tokenStore = InMemoryTokenStore();
+        await tokenStore.saveTokens(
+          accessToken: 'acc-1',
+          refreshToken: 'ref-12345678901234567890123456789012',
+        );
+        final logoutGate = Completer<void>();
+        final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:8000'))
+          ..httpClientAdapter = _FakeAdapter((options) async {
+            if (options.path.contains('/auth/logout')) {
+              await logoutGate.future;
+              return ResponseBody.fromString('', 204);
+            }
+            return _jsonResponseBody(200, _testUserProfile().toJson());
+          });
+        final profileRepo = _FakeProfileRepo();
+        final push = _FakePushProvider();
+        addTearDown(profileRepo.close);
+
+        final authRepo = AuthRepositoryImpl(
+          DioClient(tokenStore: tokenStore, dio: dio),
+          tokenStore,
+          profileRepo,
+          OAuthPkceClient(),
+          push,
+        );
+        addTearDown(authRepo.dispose);
+
+        var sessionClearedCount = 0;
+        final bloc = AuthBloc(
+          authRepo,
+          profileRepo,
+          onSessionCleared: () async {
+            sessionClearedCount += 1;
+          },
+        );
+        addTearDown(bloc.close);
+
+        bloc.add(const AuthSessionChecked());
+        await bloc.stream.firstWhere((s) => s is AuthAuthenticated);
+
+        bloc.add(const AuthLogoutRequested());
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        bloc.add(const AuthForceLogoutRequested());
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        // Force logout must wait on the in-flight logout cleanup rather than emitting early.
+        expect(bloc.state, isA<AuthAuthenticated>());
+        expect(sessionClearedCount, equals(1));
+
+        logoutGate.complete();
+        await bloc.stream.firstWhere((s) => s is AuthUnauthenticated);
+        expect(sessionClearedCount, equals(1));
+        expect(await tokenStore.getAccessToken(), isNull);
+      });
     },
   );
 }

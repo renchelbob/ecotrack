@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:ecotrack_mobile/core/error/eco_error_banner_presenter.dart';
 import 'package:ecotrack_mobile/core/theme/eco_colors.dart';
 import 'package:ecotrack_mobile/core/theme/eco_typography.dart';
+import 'package:ecotrack_mobile/core/utils/eco_formatters.dart';
+import 'package:ecotrack_mobile/core/widgets/eco_filter_chip.dart';
 import 'package:ecotrack_mobile/features/profile_social/domain/profile_models.dart';
 import 'package:ecotrack_mobile/features/profile_social/presentation/vehicle_cubit.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 final class const MyVehicleScreen({super.key}) extends StatefulWidget {
   @override
@@ -51,7 +53,7 @@ final class _MyVehicleScreenState() extends State<MyVehicleScreen> {
     };
     if (name.isNotEmpty) {
       _nameController.text = name;
-      _consumptionController.text = cons.toStringAsFixed(1);
+      _consumptionController.text = EcoFormatters.formatDecimal(cons);
       _syncedControllers = true;
     }
   }
@@ -59,12 +61,12 @@ final class _MyVehicleScreenState() extends State<MyVehicleScreen> {
   double _parseConsumption(String raw) =>
       double.tryParse(raw.trim().replaceAll(',', '.')) ?? -1.0;
 
-  bool _isValidConsumption(double value) => value > 0.0 && value <= 50.0;
+  bool _isValidConsumption(double value) => value >= 0.1 && value <= 50.0;
 
   void _onConsumptionChanged(String raw, FuelType draftFuel) {
     final parsed = _parseConsumption(raw);
     final isValid = _isValidConsumption(parsed);
-    final nextError = isValid ? null : 'Введите число от 0.1 до 50.0';
+    final nextError = isValid ? null : 'Введите число от 0,1 до 50,0';
     if (_consumptionTextError != nextError) {
       setState(() => _consumptionTextError = nextError);
     }
@@ -93,7 +95,7 @@ final class _MyVehicleScreenState() extends State<MyVehicleScreen> {
     final isValid = _isValidConsumption(parsed);
     if (!isValid) {
       if (_consumptionTextError == null) {
-        setState(() => _consumptionTextError = 'Введите число от 0.1 до 50.0');
+        setState(() => _consumptionTextError = 'Введите число от 0,1 до 50,0');
       }
       return;
     }
@@ -107,80 +109,81 @@ final class _MyVehicleScreenState() extends State<MyVehicleScreen> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      BlocConsumer<VehicleCubit, VehicleState>(
-        listener: (context, state) {
-          if (state case final VehicleUnconfigured unconfigured
-              when unconfigured.feedbackMessage != null) {
-            _syncedControllers = false;
-            _nameController.text = unconfigured.draftName;
-            _consumptionController.text = unconfigured.draftConsumption
-                .toStringAsFixed(1);
-            if (_consumptionTextError != null) {
-              setState(() => _consumptionTextError = null);
-            }
-          }
-          final err = switch (state) {
-            VehicleConfigured(:final activeError) => activeError,
-            VehicleUnconfigured(:final activeError) => activeError,
-            VehicleLoading() => null,
-          };
-          final feedback = switch (state) {
-            VehicleConfigured(:final feedbackMessage) => feedbackMessage,
-            VehicleUnconfigured(:final feedbackMessage) => feedbackMessage,
-            VehicleLoading() => null,
-          };
-          if (err != null) {
-            EcoErrorBannerPresenter.show(context, err);
-          } else if (feedback != null) {
-            EcoTopBannerOverlay.instance.showMessage(feedback);
-          }
-        },
-        builder: (context, state) {
-          _syncControllersIfNeeded(state);
-          return Scaffold(
-            backgroundColor: EcoColors.surfacePrimary,
-            appBar: AppBar(title: const Text('Мой автомобиль')),
-            body: switch (state) {
-              VehicleLoading() => const Center(
-                child: CircularProgressIndicator(color: EcoColors.inkPrimary),
-              ),
-              VehicleConfigured() => _VehicleFormBody(
-                isConfigured: true,
-                draftFuel: state.draftFuel,
-                draftConsumption: state.draftConsumption,
-                previewGPerKm: state.previewCo2GPerKm,
-                previewGPerM: state.previewCo2GPerMeter,
-                isSaving: state.isSaving,
-                nameController: _nameController,
-                consumptionController: _consumptionController,
-                consumptionError: _consumptionTextError,
-                onConsumptionChanged: (raw) =>
-                    _onConsumptionChanged(raw, state.draftFuel),
-                onSliderConsumptionChanged: (v) =>
-                    _onSliderConsumptionChanged(v, state.draftFuel),
-                onSavePressed: () => _onSavePressed(state.draftFuel),
-              ),
-              VehicleUnconfigured() => _VehicleFormBody(
-                isConfigured: false,
-                draftFuel: state.draftFuel,
-                draftConsumption: state.draftConsumption,
-                previewGPerKm: state.previewCo2GPerKm,
-                previewGPerM: state.previewCo2GPerMeter,
-                isSaving: state.isSaving,
-                nameController: _nameController,
-                consumptionController: _consumptionController,
-                consumptionError: _consumptionTextError,
-                onConsumptionChanged: (raw) =>
-                    _onConsumptionChanged(raw, state.draftFuel),
-                onSliderConsumptionChanged: (v) =>
-                    _onSliderConsumptionChanged(v, state.draftFuel),
-                onSavePressed: () => _onSavePressed(state.draftFuel),
-              ),
-            },
+  Widget build(BuildContext context) {
+    final stage = EcoStageTheme.stageOf(context);
+    return BlocConsumer<VehicleCubit, VehicleState>(
+      listener: (context, state) {
+        if (state case final VehicleUnconfigured unconfigured
+            when unconfigured.feedbackMessage != null) {
+          _syncedControllers = false;
+          _nameController.text = unconfigured.draftName;
+          _consumptionController.text = EcoFormatters.formatDecimal(
+            unconfigured.draftConsumption,
           );
-        },
-      );
+          if (_consumptionTextError != null) {
+            setState(() => _consumptionTextError = null);
+          }
+        }
+        final err = switch (state) {
+          VehicleConfigured(:final activeError) => activeError,
+          VehicleUnconfigured(:final activeError) => activeError,
+          VehicleLoading() => null,
+        };
+        final feedback = switch (state) {
+          VehicleConfigured(:final feedbackMessage) => feedbackMessage,
+          VehicleUnconfigured(:final feedbackMessage) => feedbackMessage,
+          VehicleLoading() => null,
+        };
+        if (err != null) {
+          EcoErrorBannerPresenter.show(context, err);
+        } else if (feedback != null) {
+          EcoTopBannerOverlay.instance.showMessage(feedback);
+        }
+      },
+      builder: (context, state) {
+        _syncControllersIfNeeded(state);
+        return Scaffold(
+          backgroundColor: EcoColors.canvas,
+          appBar: AppBar(title: const Text('Мой автомобиль')),
+          body: switch (state) {
+            VehicleLoading() => Center(
+              child: CircularProgressIndicator(color: stage.primary),
+            ),
+            VehicleConfigured() => _VehicleFormBody(
+              isConfigured: true,
+              draftFuel: state.draftFuel,
+              draftConsumption: state.draftConsumption,
+              previewGPerKm: state.previewCo2GPerKm,
+              isSaving: state.isSaving,
+              nameController: _nameController,
+              consumptionController: _consumptionController,
+              consumptionError: _consumptionTextError,
+              onConsumptionChanged: (raw) =>
+                  _onConsumptionChanged(raw, state.draftFuel),
+              onSliderConsumptionChanged: (v) =>
+                  _onSliderConsumptionChanged(v, state.draftFuel),
+              onSavePressed: () => _onSavePressed(state.draftFuel),
+            ),
+            VehicleUnconfigured() => _VehicleFormBody(
+              isConfigured: false,
+              draftFuel: state.draftFuel,
+              draftConsumption: state.draftConsumption,
+              previewGPerKm: state.previewCo2GPerKm,
+              isSaving: state.isSaving,
+              nameController: _nameController,
+              consumptionController: _consumptionController,
+              consumptionError: _consumptionTextError,
+              onConsumptionChanged: (raw) =>
+                  _onConsumptionChanged(raw, state.draftFuel),
+              onSliderConsumptionChanged: (v) =>
+                  _onSliderConsumptionChanged(v, state.draftFuel),
+              onSavePressed: () => _onSavePressed(state.draftFuel),
+            ),
+          },
+        );
+      },
+    );
+  }
 }
 
 final class const _VehicleFormBody({
@@ -188,7 +191,6 @@ final class const _VehicleFormBody({
   required final FuelType draftFuel,
   required final double draftConsumption,
   required final double previewGPerKm,
-  required final double previewGPerM,
   required final bool isSaving,
   required final TextEditingController nameController,
   required final TextEditingController consumptionController,
@@ -197,93 +199,144 @@ final class const _VehicleFormBody({
   required final ValueChanged<double> onSliderConsumptionChanged,
   required final VoidCallback onSavePressed,
 }) extends StatelessWidget {
+  static String _shortFuelLabel(FuelType fuel) => switch (fuel) {
+    .petrol92 => 'АИ-92',
+    .petrol95 => 'АИ-95',
+    .petrol98 => 'АИ-98',
+    .diesel => 'Дизель',
+    .lpg => 'Пропан',
+    .cng => 'Метан',
+    .hybrid => 'Гибрид',
+    .electric => 'Электро',
+  };
+
   @override
   Widget build(BuildContext context) {
     final cubit = context.read<VehicleCubit>();
+    final stage = EcoStageTheme.stageOf(context);
+    final unit = draftFuel == .electric ? 'кВт·ч / 100 км' : 'л / 100 км';
+
     return ListView(
-      padding: const .all(16),
+      padding: const .fromLTRB(16, 12, 16, 24),
       children: [
-        TextField(
-          controller: nameController,
-          onChanged: (val) =>
-              cubit.selectDraft(draftFuel, draftConsumption, val),
-          decoration: const InputDecoration(
-            labelText: 'Название авто',
-            prefixIcon: Icon(LucideIcons.car),
-          ),
-        ),
-        const SizedBox(height: 16),
-        const Text('Тип топлива / двигателя', style: EcoTypography.titleMedium),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: FuelType.values
-              .map(
-                (fuel) => ChoiceChip(
-                  label: Text(fuel.displayNameRu),
-                  selected: fuel == draftFuel,
-                  onSelected: (_) => cubit.selectDraft(
-                    fuel,
-                    draftConsumption,
-                    nameController.text,
-                  ),
-                ),
-              )
-              .toList(),
-        ),
-        const SizedBox(height: 16),
-        Text(
-          'Средний расход на 100 км: ${draftConsumption.toStringAsFixed(1)}',
-          style: EcoTypography.bodyLarge,
-        ),
-        Slider(
-          value: draftConsumption.clamp(0.5, 50.0),
-          min: 0.5,
-          max: 50.0,
-          divisions: 99,
-          activeColor: EcoColors.inkPrimary,
-          onChanged: (v) {
-            consumptionController.text = v.toStringAsFixed(1);
-            onSliderConsumptionChanged(v);
-          },
-        ),
-        TextField(
-          controller: consumptionController,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          onChanged: onConsumptionChanged,
-          decoration: InputDecoration(
-            labelText: 'Точный расход (л или кВт·ч / 100 км)',
-            errorText: consumptionError,
-          ),
-        ),
-        const SizedBox(height: 16),
         DecoratedBox(
           decoration: const BoxDecoration(
-            color: EcoColors.surfaceCard,
-            borderRadius: .all(.circular(20)),
+            color: EcoColors.surfacePrimary,
+            borderRadius: .all(.circular(16)),
             border: .fromBorderSide(
-              BorderSide(color: EcoColors.borderMuted, width: 1.5),
+              BorderSide(color: EcoColors.borderHairline),
             ),
           ),
           child: Padding(
-            padding: const .all(14),
-            child: Text(
-              'Расчётный выброс вашего авто: ${previewGPerKm.toStringAsFixed(2)} г CO₂ / км (${previewGPerM.toStringAsFixed(5)} г / м)',
-              style: EcoTypography.tabularMetric,
+            padding: const .all(16),
+            child: Column(
+              crossAxisAlignment: .stretch,
+              children: [
+                TextField(
+                  controller: nameController,
+                  onChanged: (val) =>
+                      cubit.selectDraft(draftFuel, draftConsumption, val),
+                  decoration: const InputDecoration(
+                    labelText: 'Название авто',
+                    prefixIcon: Icon(PhosphorIconsRegular.car),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                const Text('Тип топлива', style: EcoTypography.sectionTitle),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    for (final fuel in FuelType.values)
+                      EcoFilterChip(
+                        label: _shortFuelLabel(fuel),
+                        selected: fuel == draftFuel,
+                        onTap: () => cubit.selectDraft(
+                          fuel,
+                          draftConsumption,
+                          nameController.text,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Text('Средний расход ($unit)', style: EcoTypography.bodyStrong),
+                Slider(
+                  value: draftConsumption.clamp(0.1, 50.0),
+                  min: 0.1,
+                  max: 50.0,
+                  divisions: 499,
+                  activeColor: stage.primary,
+                  semanticFormatterCallback: (val) =>
+                      '${EcoFormatters.formatDecimal(val)} $unit',
+                  onChanged: (v) {
+                    consumptionController.text = EcoFormatters.formatDecimal(v);
+                    onSliderConsumptionChanged(v);
+                  },
+                ),
+                TextField(
+                  controller: consumptionController,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  onChanged: onConsumptionChanged,
+                  decoration: InputDecoration(
+                    labelText: 'Значение ($unit)',
+                    errorText: consumptionError,
+                    errorMaxLines: 2,
+                  ),
+                ),
+              ],
             ),
           ),
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 12),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: stage.softTint,
+            borderRadius: const .all(.circular(16)),
+          ),
+          child: Padding(
+            padding: const .all(16),
+            child: Column(
+              crossAxisAlignment: .start,
+              children: [
+                Text(
+                  'Расчётный выброс',
+                  style: EcoTypography.caption.copyWith(
+                    color: stage.primary,
+                    fontWeight: .w600,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${EcoFormatters.formatInt(previewGPerKm.round())}${EcoFormatters.nbsp}г${EcoFormatters.nbsp}CO₂ / км',
+                  style: EcoTypography.headline,
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 18),
         ElevatedButton(
           onPressed: isSaving ? null : onSavePressed,
           child: const Text('Сохранить автомобиль'),
         ),
         if (isConfigured) ...[
           const SizedBox(height: 10),
-          OutlinedButton(
+          OutlinedButton.icon(
             onPressed: isSaving ? null : () => unawaited(cubit.deleteVehicle()),
-            child: const Text('Удалить авто'),
+            style: OutlinedButton.styleFrom(
+              backgroundColor: EcoColors.errorTint,
+              foregroundColor: EcoColors.error,
+              side: .none,
+              shape: const RoundedRectangleBorder(
+                borderRadius: .all(.circular(16)),
+              ),
+            ),
+            icon: const Icon(PhosphorIconsRegular.trash, size: 18),
+            label: const Text('Удалить авто'),
           ),
         ],
       ],
