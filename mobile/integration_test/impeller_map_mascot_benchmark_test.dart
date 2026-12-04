@@ -142,6 +142,14 @@ final class _OfflineTileRequest(final Uri _uri) implements HttpClientRequest {
   }
 
   @override
+  void abort([Object? exception, StackTrace? stackTrace]) {
+    return;
+  }
+
+  @override
+  Future<HttpClientResponse> get done async => _OfflineTileResponse();
+
+  @override
   Never noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('HttpClientRequest.${invocation.memberName}');
 }
@@ -503,6 +511,11 @@ Future<void> _seedBenchmarkSqlite(SqliteDatabase sqliteDb) async {
   final date = _todayIso();
   final nowMs = DateTime.now().millisecondsSinceEpoch;
   await db.transaction((txn) async {
+    await txn.delete('local_route_segment_allocations');
+    await txn.delete('local_gps_track_points');
+    await txn.delete('local_daily_step_summaries');
+    await txn.delete('cached_waste_points');
+    await txn.delete('local_user_profile');
     await txn.insert('local_user_profile', {
       'user_id': '01935c10-0000-7000-8000-00000000b001',
       'display_name': 'Бенчмарк',
@@ -670,8 +683,9 @@ Future<void> _exerciseMapStage(WidgetTester tester) async {
       ),
     ),
   );
-  await tester.pump(const Duration(milliseconds: 80));
-  await tester.pump(const Duration(milliseconds: 80));
+  for (var i = 0; i < 50 && find.byType(FlutterMap).evaluate().isEmpty; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
   expect(find.byType(FlutterMap), findsOneWidget);
 
   final mapFinder = find.byType(FlutterMap);
