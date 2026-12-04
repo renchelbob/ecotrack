@@ -1,4 +1,4 @@
-# 05 — Mobile Flutter Architecture Specification (Dart `^3.13.4`, Zero `build_runner`)
+# 05 — Mobile Flutter Architecture Specification (Flutter `3.50.1` / Dart `>=3.14.0`, Zero `build_runner`)
 
 > **Target Audience**: Developer 2 (Flutter Mobile Client & Offline Engine) & Mobile AI Coding Agents
 > **Governing Contracts**: `contracts/openapi.yaml`, `contracts/client_sqlite_schema.sql`, `contracts/error_catalog.json`
@@ -8,7 +8,7 @@
 
 ## 1. Locked `pubspec.yaml` Dependency Matrix & Zero-Codegen Policy
 
-EcoTrack targets **Flutter `>=3.32.0`** and **Dart `^3.13.4`** (Impeller rendering engine enabled on both Android and iOS). Code generation (`build_runner`) is **strictly banned** to guarantee instant incremental compilation, zero generated-file merge conflicts, and 100% transparent Dart 3.13 pattern-matching models.
+EcoTrack targets **Flutter `3.50.1`** and **Dart `>=3.14.0 <4.0.0`** (CI Gate 2 floor `>=3.13.4`, Impeller rendering engine enabled on both Android and iOS). Code generation (`build_runner`) is **strictly banned** to guarantee instant incremental compilation, zero generated-file merge conflicts, and 100% transparent Dart 3.14 pattern-matching and primary-constructor models.
 
 ### 1.1 Canonical `mobile/pubspec.yaml`
 
@@ -19,8 +19,8 @@ publish_to: "none"
 version: 1.0.0+1
 
 environment:
-  sdk: "^3.13.4"
-  flutter: ">=3.32.0"
+  sdk: ">=3.14.0 <4.0.0"
+  flutter: ">=3.50.1"
 
 dependencies:
   flutter:
@@ -68,10 +68,10 @@ dependencies:
   firebase_messaging: ^15.2.4
   flutter_local_notifications: ^19.0.0
 
-  # UI Icons, Typography, Motion & Utilities
-  lucide_icons_flutter: ^3.0.0
+  # UI Icons, Typography (local Onest in assets/fonts/), Motion & Utilities
+  phosphor_flutter: ^2.1.0
   animations: ^2.0.11
-  google_fonts: ^6.2.1
+  screen_brightness: ^2.1.1
   uuid: ^4.5.1
   url_launcher: ^6.3.1
   share_plus: ^11.0.0
@@ -131,17 +131,17 @@ mobile/lib/
 │   │   └── error_catalog_mapper_interceptor.dart  # Maps HTTP/Dio errors -> AppError via error_catalog.json
 │   ├── router/
 │   │   ├── app_router.dart                        # go_router ^15.x+ StatefulShellRoute (5 locked tabs)
-│   │   └── floating_bottom_nav_bar.dart           # 5-tab wireframe bar with raised Home dome
+│   │   └── floating_bottom_nav_bar.dart           # 5-tab flat #FFFFFF bar with stage.primary Home circle
 │   ├── sensors/
 │   │   ├── step_sensor_bridge.dart                # Health Connect/HealthKit + pedometer bridge
 │   │   └── gps_foreground_service.dart            # geolocator ^14.x + flutter_foreground_task
 │   ├── push/
 │   │   ├── push_provider.dart                     # Abstract PushProvider interface
-│   │   └── fcm_push_provider.dart                 # firebase_messaging + flutter_local_notifications
+│   │   └── fcm_push_provider.dart                 # firebase_messaging (foreground + onBackgroundMessage) + local notifications
 │   ├── theme/
-│   │   ├── eco_colors.dart                        # Wireframe grayscale + 3 Eco-Equivalent accents
-│   │   ├── eco_typography.dart                    # Inter tabular figures typography scale
-│   │   └── eco_theme.dart                         # ThemeData configuration
+│   │   ├── eco_colors.dart                        # Humanist Functional Flat neutrals + EcoStage 0..4 greening + status tokens
+│   │   ├── eco_typography.dart                    # Local Onest tabular figures typography scale
+│   │   └── eco_theme.dart                         # ThemeData configuration & shared flat widgets/formatters
 │   └── utils/
 │       ├── uuid_v7.dart                           # RFC 9562 UUIDv7 generator
 │       └── polyline_simplifier.dart               # Ramer-Douglas-Peucker simplification for >2000 pts

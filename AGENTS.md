@@ -32,16 +32,16 @@ ecotrack/
 │   ├── alembic/                        # Explicit SQL DDL migrations matching contracts/schema.sql
 │   ├── src/ecotrack_api/               # Application source code
 │   └── tests/                          # Contract, CrossHair/icontract, Hypothesis, Schemathesis, k6
-├── mobile/                             # OWNED BY DEVELOPER 2 (Flutter / Dart ^3.13.4, Zero build_runner)
+├── mobile/                             # OWNED BY DEVELOPER 2 (Flutter 3.50.1 / Dart >=3.14.0, Zero build_runner)
 │   ├── pubspec.yaml                    # Locked Flutter dependencies
 │   ├── analysis_options.yaml           # Strict dart analyze + dart_code_linter + import_lint
-│   ├── assets/                         # Bundled SQLite DDL, vector mascot layers, partner logos
+│   ├── assets/                         # Bundled SQLite DDL, vector mascot layers, local Onest fonts, partner logos
 │   ├── lib/                            # Feature-first BLoC architecture
 │   └── test/                           # Glados PBT, SQLite outbox tests, Impeller frame benchmarks
-├── screens/                            # LOCKED VISUAL REFERENCE CANON (READ-ONLY DURING FEATURE WORK)
-│   ├── wireframes.png                  # Overall navigation & Architectural Wireframe Grayscale panorama
+├── screens/                            # LOCKED STRUCTURAL & FLOW REFERENCE CANON (READ-ONLY DURING FEATURE WORK)
+│   ├── wireframes.png                  # Overall 5-tab navigation & flow panorama (styling governed by specs/01 Humanist Functional Flat)
 │   ├── 07_Onboarding_... — 09_...      # 07..09: Onboarding & 152-FZ screens (in-place OAuth on 09)
-│   └── 14_Main_... — 23_Shop_...       # 14..23: Final screens (Home, Calc/Map, Stats, Profile, Shop/Orders)
+│   └── 14_Main_... — 23_Shop_...       # 14..23: Screen scope & IA references (Home, Calc/Map, Stats, Profile, Shop/Orders)
 └── scripts/                            # OWNED BY DEVELOPER 1
     ├── verify_contracts.py             # Validates SQL <-> OpenAPI <-> Error Catalog parity
     ├── verify_mobile_gates.py          # Validates /screens/ canon, mobile configs, static bans & tests
@@ -114,9 +114,9 @@ Every developer and AI agent must enforce these hard bans. Any PR violating a si
 - **NO Heavy C-GIS Libraries in Backend Image**: Installing `GDAL`, `Fiona`, `Shapely`, `GeoPandas`, or `PyProj` into the FastAPI runtime image is **STRICTLY FORBIDDEN** (violates the `<= 100 MB` Python runtime image budget). All geometry validation (`ST_IsValid`), distance math (`ST_Length`, `ST_Distance`), and BBox filtering must execute inside PostGIS SQL via `asyncpg`.
 - **NO ORM Magic in Runtime Queries**: Do not use SQLAlchemy ORM lazy-loading or session state in runtime request handlers. Use explicit parameterized SQL via `asyncpg` pools (`Alembic` is used strictly in the `migrations` CLI group for schema versioning).
 
-### 4.4 Mobile (Flutter / Dart `^3.13.4`) Bans
-- **NO Visual Drift from `/screens/`**: Every Flutter screen, layout hierarchy, card geometry, Architectural Wireframe Grayscale palette (`#FFFFFF` / `#1E1E1E` / `#D9D9D9`), line-art fox mascot style, and 5-tab bottom bar MUST match the corresponding PNG in `/screens/`. Every mobile AI agent MUST inspect the matching PNGs in `/screens/` before writing UI code; dark themes, green gradients, or generic Material templates are strictly forbidden. Sole intentional product delta: on `screens/09_Onboarding_Compact_08_Подарки_и_152ФЗ.png`, the 3 OAuth 2.1 + PKCE buttons (`"Войти через Яндекс ID"`, `"Войти через VK ID"`, `"Войти через Google (Лаб. режим)"`) replace `"Начать >"` directly in-place (with no separate email/password or `/auth/login` screen).
-- **NO `build_runner` or Code Generation**: `freezed`, `json_serializable`, `injectable`, `auto_route`, and `retrofit` are **STRICTLY FORBIDDEN**. Write explicit, zero-reflection Dart 3.13 classes, sealed states, and `fromJson`/`toJson` mappers.
+### 4.4 Mobile (Flutter `3.50.1` / Dart `>=3.14.0`) Bans
+- **NO Structural Drift from `/screens/` & Strict `Humanist Functional Flat` Styling**: Every Flutter screen's navigation flow, 5-tab architecture, and information hierarchy MUST align with `/screens/*.png` (which remain read-only for Gate 1), while visual styling MUST follow **Humanist Functional Flat** in `specs/01-product-and-ux-spec.md` (`#F7F6F2` warm mineral canvas, `#FFFFFF` grouped surfaces with `1 dp #E3E0D7` hairlines, bundled `Onest` typography with `tabularFigures`, `phosphor_flutter` iconography, smooth motion, and two-layer progressive greening `EcoStage 0..4` + `dailyProgress` — superseding the old monochrome `#D9D9D9` / `Inter` wireframe draft). Dark themes, decorative neon gradients/glows, and generic Material templates are strictly forbidden. On `screens/09_Onboarding_Compact_08_Подарки_и_152ФЗ.png`, the 3 OAuth 2.1 + PKCE buttons (`"Войти через Яндекс ID"`, `"Войти через VK ID"`, `"Войти через Google"`) replace `"Начать >"` directly in-place (with no separate email/password or `/auth/login` screen).
+- **NO `build_runner` or Code Generation**: `freezed`, `json_serializable`, `injectable`, `auto_route`, and `retrofit` are **STRICTLY FORBIDDEN**. Write explicit, zero-reflection Dart 3.14 classes, sealed states, primary constructors, and `fromJson`/`toJson` mappers.
 - **NO 6th Bottom Navigation Tab**: The bottom navigation bar is strictly locked to 5 tabs (`Stats`, `Map & Activity`, `Home`, `Shop`, `Profile & Settings`). The Recycling Map is accessed via the top mode toggle `[ My Routes ] | [ Recycling Map ]` on Tab 2 and via the shortcut card inside Tab 5 (`Profile & Settings`).
 - **NO Arbitrary Manual Activity Entry**: Users cannot manually type "I walked 5 km" or "I rode a bus" without sensor steps. Step counts come exclusively from hardware sensors (`health` + `pedometer`), and transport replacement is annotated on recorded GPS segments (or calculated via the default 80% * 0.7 fallback formula).
 - **NO Unhandled Raw SnackBars**: Never display raw exception strings or spam stacked `SnackBar` widgets. Every API error must be mapped through `contracts/error_catalog.json` to its deterministic `client_action` and `ui_message_ru`.

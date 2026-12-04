@@ -11,29 +11,29 @@
 
 ---
 
-## 0. Mandatory Visual Reference Canon (`/screens/`)
+## 0. Structural Reference Canon (`/screens/`) & Visual System (`Humanist Functional Flat`)
 
-`/screens/` is the **Locked Visual Reference Canon (Single Source of Visual Truth)**. Before writing or modifying any Flutter screen, widget, card, theme, or navigation bar, every mobile developer and AI agent **MUST inspect the matching PNG(s) in `/screens/`** and hold those wireframes in context as the exact visual specification.
+`/screens/` is the **Locked Structural & Navigation Reference Canon** (read-only, verified by Gate 1) for screen flows, 5-tab architecture, and screen scope. Visual styling, colors, typography, iconography, and motion are governed by **Humanist Functional Flat** in `specs/01-product-and-ux-spec.md` (superseding the old monochrome grayscale wireframe tokens in the static PNGs):
 
-- **Visual System**: Light **Architectural Wireframe Grayscale** (`#FFFFFF` scaffold, `#1E1E1E` ink/active CTA, `#D9D9D9` / `#ECECEC` cards, `#B0B0B0` borders, `Inter` typography, line-art fox mascot, 5-tab pill bottom bar with raised/active Home center). Dark themes, green gradients, and generic Material templates are strictly forbidden.
-- **Sole Intentional Product Delta**: On `screens/09_Onboarding_Compact_08_Подарки_и_152ФЗ.png`, the bottom `"Начать >"` button is replaced **directly in-place** by the 3 OAuth 2.1 + PKCE buttons (`"Войти через Яндекс ID"`, `"Войти через VK ID"`, `"Войти через Google (Лаб. режим)"`). There is NO separate `/auth/login` or email/password registration screen.
+- **Visual System (`Humanist Functional Flat`)**: Light-only warm mineral neutral canvas (`#F7F6F2`), grouped `#FFFFFF` surfaces (`radius 16 dp`, zero static drop shadows) with `1 dp #E3E0D7` hairlines, bundled **`Onest`** typography (`tabularFigures`), **`phosphor_flutter`** iconography (`Regular`/`Fill`) + single custom eco-point glyph, smooth fade/slide animations (`EcoTopBannerHost`, screen/state transitions respecting `MediaQuery.disableAnimations`), and two-layer progressive greening (`EcoStage 0..4` + `dailyProgress`). Dark themes, decorative neon gradients/glows, nested carditis, `Inter`, `lucide_icons_flutter`, and generic Material templates are strictly forbidden.
+- **In-Place OAuth Product Delta**: On `screens/09_Onboarding_Compact_08_Подарки_и_152ФЗ.png`, the bottom `"Начать >"` button is replaced **directly in-place** by the 3 unified OAuth 2.1 + PKCE buttons (`"Войти через Яндекс ID"`, `"Войти через VK ID"`, `"Войти через Google"` — without `(Лаб. режим)` in UI). There is NO separate `/auth/login` or email/password registration screen.
 
 | Reference PNG (`/screens/`) | Target Route / Scope | Notes & Allowed Product Deltas |
 | :--- | :--- | :--- |
-| `screens/wireframes.png` | Overall navigation & Architectural Wireframe Grayscale system | Master 24-frame panorama (`#01..#23`) |
-| `screens/07_Onboarding_Compact_01_Приветствие.png` | `/onboarding` Step 1 | Welcome screen, line-art fox mascot, 3 slogans, `"Далее"` / `"Продолжить >"` |
-| `screens/08_Onboarding_Compact_07_Препермишен_шагомера.png` | `/onboarding` Step 2 | Step sensor pre-permission & optional GPS toggle |
-| `screens/09_Onboarding_Compact_08_Подарки_и_152ФЗ.png` | `/onboarding` Step 3 + **In-Place OAuth 2.1 + PKCE Sign-In/Sign-Up** | 3 OAuth buttons replace `"Начать >"`; 152-FZ checkbox MUST default unchecked (`false`); render clean Russian (`"зверёк"`, `"партнёров"`) |
-| `screens/14_Main_Compact_16_Главная_Маскот_ФИНАЛ.png` | `/home` (Tab 3) | Balance, streak, line-art mascot, 2 collapsible Today cards, central `+` button |
-| `screens/15_Calc_Compact_17_Калькулятор_поездок_ФИНАЛ.png` | `/map?mode=routes` (Tab 2 Route/CO₂ Calculator & Transport Annotation) | Top mode toggle (`[ Мои маршруты ] \| [ Пункты РСО ]`), transport chips & distance/segment controls |
-| `screens/16_Stats_Compact_05_Статистика_обзор_ФИНАЛ.png` | `/stats` (Tab 1 Overview) | 7-day chart, Activity History preview, 3 Eco-Equivalents Bento cards (exact server values + 3 soft color exceptions) |
-| `screens/17_Stats_Compact_26_График_выбросов_и_доли_ФИНАЛ.png` | `/stats/emissions` | `[ Дни \| Недели \| Месяцы ]` bar chart + average line + transport donut |
-| `screens/18_Stats_Compact_24_История_активности_список_ФИНАЛ.png` | `/stats/history` | Paginated activity list with edit tap on Today/Yesterday |
-| `screens/19_Profile_Compact_18_Профиль_и_настройки_152ФЗ_ФИНАЛ.png` | `/profile` (Tab 5 + 152-FZ Settings) | Profile card, 4-icon badges/wardrobe strip, Friends/Vehicle/RSO cards, 152-FZ consent & erasure controls |
-| `screens/20_Shop_Compact_19_Витрина_промокодов_ФИНАЛ.png` | `/shop` (Tab 4 Catalog) | Balance, search, QR/Promo quick cards, filter chips, fictional partner disclaimer & coupons |
-| `screens/21_Shop_Compact_20_Корзина_заказов_ФИНАЛ.png` | `/shop/cart` | Line items, balance/quantity/total summary, checkout CTA |
-| `screens/22_Shop_Compact_21_Заказы_QR_коды_ФИНАЛ.png` | `/shop/orders/qr` | QR coupon cards (`Активен` / `Использован`), QR modal |
-| `screens/23_Shop_Compact_22_Заказы_буквенный_промокод_ФИНАЛ.png` | `/shop/orders/promo` | Monospace promo code cards + copy action |
+| `screens/wireframes.png` | Overall 5-tab navigation & flow map | Master 24-frame structural panorama (`#01..#23`) |
+| `screens/07_Onboarding_Compact_01_Приветствие.png` | `/onboarding` Step 1 | Welcome screen, fox mascot on `#F7F6F2`, left-aligned `#FFFFFF` benefits list, high-contrast `"Далее"` (no `>`) |
+| `screens/08_Onboarding_Compact_07_Препермишен_шагомера.png` | `/onboarding` Step 2 | Left-aligned copy, grouped `#FFFFFF` step sensor & optional GPS section (no `(80% × 0.7)` formula text) |
+| `screens/09_Onboarding_Compact_08_Подарки_и_152ФЗ.png` | `/onboarding` Step 3 + **In-Place OAuth 2.1 + PKCE Sign-In/Sign-Up** | 3 unified OAuth buttons replace `"Начать >"`; 152-FZ checkbox MUST default unchecked (`false`); render clean Russian (`"зверёк"`, `"партнёров"`) |
+| `screens/14_Main_Compact_16_Главная_Маскот_ФИНАЛ.png` | `/home` (Tab 3) | Balance + eco-point glyph, streak, two-layer greening hero mascot stage, 2 collapsible `#FFFFFF` Today cards, map CTA |
+| `screens/15_Calc_Compact_17_Калькулятор_поездок_ФИНАЛ.png` | `/map?mode=routes` (Tab 2 Route/CO₂ Calculator & Transport Annotation) | Unified segmented toggle (`Мои маршруты \| Пункты РСО`), contrast chips without `✓`, transport-colored segments |
+| `screens/16_Stats_Compact_05_Статистика_обзор_ФИНАЛ.png` | `/stats` (Tab 1 Overview) | 7-day `EcoStage` chart, Activity History preview, 3 neutral `#FFFFFF` Eco-Equivalents tiles |
+| `screens/17_Stats_Compact_26_График_выбросов_и_доли_ФИНАЛ.png` | `/stats/emissions` | Unified segmented control (`Дни \| Недели \| Месяцы`), `EcoStage` bar chart, transport-colored donut |
+| `screens/18_Stats_Compact_24_История_активности_список_ФИНАЛ.png` | `/stats/history` | Segmented period switcher (`Дни` via history; `Недели`/`Месяцы` via `emissions.buckets`), grouped `#FFFFFF` list |
+| `screens/19_Profile_Compact_18_Профиль_и_настройки_152ФЗ_ФИНАЛ.png` | `/profile` (Tab 5 + 152-FZ Settings) | Profile card, 4-icon `"Награды"` strip, single grouped `#FFFFFF` Friends/Vehicle/RSO section, 152-FZ controls |
+| `screens/20_Shop_Compact_19_Витрина_промокодов_ФИНАЛ.png` | `/shop` (Tab 4 Catalog) | Balance, search, QR/Promo actions, horizontal category chips, 2-column `#FFFFFF` ticket grid (no demo disclaimer in UI) |
+| `screens/21_Shop_Compact_20_Корзина_заказов_ФИНАЛ.png` | `/shop/cart` | Grouped `#FFFFFF` line items with stepper, sticky bottom summary, checkout CTA |
+| `screens/22_Shop_Compact_21_Заказы_QR_коды_ФИНАЛ.png` | `/shop/orders/qr` | Ticket QR coupon cards with partner & expiry, centered blurred QR dialog with auto-brightness |
+| `screens/23_Shop_Compact_22_Заказы_буквенный_промокод_ФИНАЛ.png` | `/shop/orders/promo` | Ticket promo cards with single-line non-wrapping monospace code + copy via `EcoTopBannerOverlay` |
 
 ---
 
@@ -118,10 +118,10 @@ mobile/
 
 ---
 
-## 2. Mandatory Tech Stack & Zero-`build_runner` Rules (Dart `^3.13.4`)
+## 2. Mandatory Tech Stack & Zero-`build_runner` Rules (Flutter `3.50.1` / Dart `>=3.14.0`)
 
 1. **Zero Code Generation (`build_runner` is BANNED)**:
-   - Write native Dart `^3.13.4` classes using **Primary Constructors**, `sealed class` hierarchies, `final class` domain entities, and exhaustive `switch` expressions with pattern matching for JSON deserialization.
+   - Write native Dart `>=3.14.0` classes using **Primary Constructors**, `sealed class` hierarchies, `final class` domain entities, and exhaustive `switch` expressions with pattern matching for JSON deserialization.
 2. **State Management (`flutter_bloc ^9.x`)**:
    - Every screen or sub-feature uses a `Cubit<State>` or `Bloc<Event, State>` where `State` is a `sealed class`.
    - Side effects (navigation, opening the Google formal phone dialog, opening the 152-FZ consent sheet, or showing a unified error banner) are driven by `BlocListener` inspecting `AppError.clientAction` from `contracts/error_catalog.json`.
@@ -275,7 +275,7 @@ final class DailyActivityCubit extends Cubit<DailyActivityState> {
 5. **FORBIDDEN**: Leaving any `StreamSubscription`, `AnimationController`, `TextEditingController`, or `MapController` undisposed in `close()` / `dispose()`.
 6. **FORBIDDEN**: Computing authoritative point balances or unlocking shop coupons on the client without recording an outbox mutation and receiving server `point_ledger` confirmation.
 7. **FORBIDDEN**: Mocking `Database` (`sqflite`/`sqlite3`) or domain calculators with `mockito`/`mocktail`. Run `sqlite3` FFI tests against the real `contracts/client_sqlite_schema.sql`.
-8. **FORBIDDEN**: Deviating visually from `/screens/*.png` (dark themes, green gradients, generic Material templates, email/password registration, or a separate `/auth/login` UI screen bypassing `screens/09_Onboarding_Compact_08_Подарки_и_152ФЗ.png`).
+8. **FORBIDDEN**: Deviating from the `/screens/*.png` navigation/flow structure or violating the `Humanist Functional Flat` visual spec in `specs/01-product-and-ux-spec.md` (dark themes, decorative neon gradients/glows, generic Material templates, `Inter`/`lucide_icons_flutter`, email/password registration, or a separate `/auth/login` UI screen bypassing Step 3).
 
 ---
 
