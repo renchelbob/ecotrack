@@ -18,7 +18,7 @@ from app.main import app
 pytestmark = pytest.mark.skipif("TEST_DATABASE_URL" not in os.environ, reason="requires PostGIS")
 BACKEND = Path(__file__).resolve().parents[2]
 CONTRACT = BACKEND.parent / "contracts" / "schema.sql"
-HEAD = "0005_mutation_receipt_retention"
+HEAD = "0006_shop_media"
 BACKEND_STATE = "0004_backend_state"
 PRE_BACKEND_STATE = "0003_backfill_forest_progress"
 
