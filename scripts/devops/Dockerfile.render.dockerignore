@@ -1,0 +1,15 @@
+.git
+.github
+.agents
+mobile
+screens
+docs
+specs
+scratch
+backend/.venv
+backend/tests
+**/__pycache__
+**/*.pyc
+.env
+.env.*
+secrets
