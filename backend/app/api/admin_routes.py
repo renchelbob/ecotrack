@@ -208,9 +208,7 @@ async def save_partner(
 
 
 @router.post("/partners/{partner_id}/toggle")
-async def toggle_partner(
-    _admin: AdminUser, partner_id: UUID, connection: Db
-) -> RedirectResponse:
+async def toggle_partner(_admin: AdminUser, partner_id: UUID, connection: Db) -> RedirectResponse:
     await connection.execute(
         "UPDATE shop_partners SET is_active = NOT is_active WHERE id = $1",
         partner_id,

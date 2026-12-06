@@ -182,21 +182,21 @@ def _render_items_table(items: list[dict[str, Any]], partner_names: dict[UUID, s
         toggle_label = "Скрыть" if active else "Включить"
         title_cell = (
             f"<b>{_esc(it['title'])}</b>"
-            f"<div class=\"sub\">{_esc(it['subtitle'])} · <code>{_esc(it['sku'])}</code></div>"
+            f'<div class="sub">{_esc(it["subtitle"])} · <code>{_esc(it["sku"])}</code></div>'
         )
         rows.append(
             f"<tr>"
             f"<td>{_thumb_html(str(it['image_asset_key']))}</td>"
             f"<td>{title_cell}</td>"
-            f"<td>{_esc(pname)}<div class=\"sub\">{_esc(it['item_type'])}</div></td>"
-            f"<td class=\"num\"><b>{it['price_points']}</b></td>"
-            f"<td class=\"num\">{stock}</td>"
-            f"<td class=\"num\">{it['max_per_user_per_day']}/д</td>"
+            f'<td>{_esc(pname)}<div class="sub">{_esc(it["item_type"])}</div></td>'
+            f'<td class="num"><b>{it["price_points"]}</b></td>'
+            f'<td class="num">{stock}</td>'
+            f'<td class="num">{it["max_per_user_per_day"]}/д</td>'
             f"<td>{badge}</td>"
-            f"<td><div class=\"row-actions\">"
-            f"<a class=\"btn sm\" href=\"/admin?edit_item={it['id']}#items\">Изм.</a>"
-            f"<form method=\"post\" action=\"/admin/items/{it['id']}/toggle\">"
-            f"<button class=\"sm\" type=\"submit\">{toggle_label}</button></form>"
+            f'<td><div class="row-actions">'
+            f'<a class="btn sm" href="/admin?edit_item={it["id"]}#items">Изм.</a>'
+            f'<form method="post" action="/admin/items/{it["id"]}/toggle">'
+            f'<button class="sm" type="submit">{toggle_label}</button></form>'
             f"</div></td></tr>"
         )
     return (
@@ -255,10 +255,7 @@ def _render_partners_table(partners: list[dict[str, Any]]) -> str:
         active = bool(p["is_active"])
         badge = _status_badge(active)
         toggle_label = "Скрыть" if active else "Включить"
-        name_cell = (
-            f"<b>{_esc(p['name'])}</b>"
-            f"<div class=\"sub\"><code>{_esc(p['slug'])}</code></div>"
-        )
+        name_cell = f'<b>{_esc(p["name"])}</b><div class="sub"><code>{_esc(p["slug"])}</code></div>'
         rows.append(
             f"<tr>"
             f"<td>{_thumb_html(str(p['logo_asset_key']))}</td>"
@@ -266,10 +263,10 @@ def _render_partners_table(partners: list[dict[str, Any]]) -> str:
             f"<td>{_esc(p['category_name'])}</td>"
             f"<td><code>{_esc(p['logo_asset_key'])}</code></td>"
             f"<td>{badge}</td>"
-            f"<td><div class=\"row-actions\">"
-            f"<a class=\"btn sm\" href=\"/admin?edit_partner={p['id']}#partners\">Изм.</a>"
-            f"<form method=\"post\" action=\"/admin/partners/{p['id']}/toggle\">"
-            f"<button class=\"sm\" type=\"submit\">{toggle_label}</button></form>"
+            f'<td><div class="row-actions">'
+            f'<a class="btn sm" href="/admin?edit_partner={p["id"]}#partners">Изм.</a>'
+            f'<form method="post" action="/admin/partners/{p["id"]}/toggle">'
+            f'<button class="sm" type="submit">{toggle_label}</button></form>'
             f"</div></td></tr>"
         )
     return (
@@ -285,12 +282,12 @@ def _render_media_section(media: list[MediaSummary]) -> str:
         kb = f"{item.size_bytes / 1024:.1f} КБ"
         url = f"/media/{item.key}"
         cards.append(
-            f"<div class=\"media-card\">"
-            f"<img src=\"{_esc(url)}\" alt=\"\">"
+            f'<div class="media-card">'
+            f'<img src="{_esc(url)}" alt="">'
             f"<code>{_esc(url)}</code>"
-            f"<span class=\"sub\">{kb}</span>"
-            f"<form method=\"post\" action=\"/admin/media/{_esc(item.key)}/delete\">"
-            f"<button class=\"sm danger\" type=\"submit\">Удалить</button></form>"
+            f'<span class="sub">{kb}</span>'
+            f'<form method="post" action="/admin/media/{_esc(item.key)}/delete">'
+            f'<button class="sm danger" type="submit">Удалить</button></form>'
             f"</div>"
         )
     return f"""
@@ -361,14 +358,14 @@ def _render_challenges_table(challenges: list[dict[str, Any]]) -> str:
         progress = f"{cur / 1000:.2f} / {tgt / 1000:.2f} кг ({pct}%)"
         rows.append(
             f"<tr>"
-            f"<td class=\"num\"><b>{_esc(week_lbl)}</b>"
-            f"<div class=\"sub\">{_esc(dates_lbl)}</div></td>"
+            f'<td class="num"><b>{_esc(week_lbl)}</b>'
+            f'<div class="sub">{_esc(dates_lbl)}</div></td>'
             f"<td><b>{_esc(ch['title_ru'])}</b></td>"
-            f"<td class=\"num\">{progress}</td>"
-            f"<td class=\"num\"><b>+{ch['reward_points']}</b></td>"
-            f"<td class=\"num\">{ch['participants_count']}</td>"
+            f'<td class="num">{progress}</td>'
+            f'<td class="num"><b>+{ch["reward_points"]}</b></td>'
+            f'<td class="num">{ch["participants_count"]}</td>'
             f"<td>{badge}</td>"
-            f"<td><a class=\"btn sm\" href=\"/admin?edit_challenge={ch['id']}#challenges\">"
+            f'<td><a class="btn sm" href="/admin?edit_challenge={ch["id"]}#challenges">'
             f"Изм.</a></td></tr>"
         )
     return (
