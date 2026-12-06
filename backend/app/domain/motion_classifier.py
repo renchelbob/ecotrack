@@ -34,9 +34,9 @@ def _valid_measurements(
         delta_t_sec.is_finite()
         and delta_dist_m.is_finite()
         and accuracy_m.is_finite()
-        and delta_t_sec >= 1
-        and delta_dist_m >= 0
-        and delta_steps >= 0
+        and 1 <= delta_t_sec <= 1_000_000_000
+        and 0 <= delta_dist_m <= 1_000_000_000
+        and 0 <= delta_steps <= 1_000_000_000
         and accuracy_m >= 0
     )
 
