@@ -192,6 +192,29 @@ def test_oauth_exchange_replays_without_redeeming_code(
     assert exchange(oauth_client, key=key) == response
 
 
+def test_oauth_registration_grants_welcome_bonus_once(oauth_client: TestClient) -> None:
+    first = exchange(oauth_client)
+    user = first["user"]
+    assert isinstance(user, dict)
+    assert user["points_balance"] == 100
+    assert user["lifetime_points_earned"] == 100
+    bearer = {"Authorization": f"Bearer {first['access_token']}"}
+    ledger = oauth_client.get(LEDGER_URL, headers=bearer).json()
+    assert (ledger["points_balance"], ledger["lifetime_points_earned"], ledger["total_count"]) == (
+        100,
+        100,
+        1,
+    )
+    (bonus,) = ledger["items"]
+    assert bonus["points_delta"] == 100
+    assert bonus["description"] == "Приветственный бонус за регистрацию"
+    again = exchange(oauth_client)
+    again_user = again["user"]
+    assert isinstance(again_user, dict)
+    assert again_user["points_balance"] == 100
+    assert oauth_client.get(LEDGER_URL, headers=bearer).json()["total_count"] == 1
+
+
 @pytest.mark.parametrize("oauth_client", [1], indirect=True)
 def test_oauth_provider_wait_does_not_hold_database_connection(
     oauth_client: TestClient, monkeypatch: pytest.MonkeyPatch
@@ -686,14 +709,14 @@ def test_steps_replay_awards_once_and_updates_statistics(oauth_client: TestClien
     repeated = oauth_client.put("/api/v1/activity/steps/daily", headers=mutation, json=body)
     assert repeated.status_code == 200
     assert repeated.json() == first.json()
-    assert repeated.json()["points_balance"] == 50
+    assert repeated.json()["points_balance"] == 150
     newer = oauth_client.put(
         "/api/v1/activity/steps/daily",
         headers={**headers, "Idempotency-Key": str(uuid7())},
         json={**body, "raw_sensor_steps": 5200},
     )
     assert newer.status_code == 200, newer.text
-    assert newer.json()["points_balance"] == 52
+    assert newer.json()["points_balance"] == 152
     stale = oauth_client.put("/api/v1/activity/steps/daily", headers=mutation, json=body)
     assert stale.json() == first.json()
     changed = oauth_client.put(
@@ -835,7 +858,7 @@ def test_gps_batch_and_allocation_recalculate_co2(oauth_client: TestClient) -> N
     assert annotated.status_code == 200, annotated.text
     details = annotated.json()
     assert details["co2_delta_applied_grams"] > 0
-    assert details["summary"]["points_balance"] == 50
+    assert details["summary"]["points_balance"] == 150
     segment = details["allocations"][0]
     assert segment["segment_steps"] == 20
     assert len(segment["coordinates"]) == 3
@@ -977,7 +1000,7 @@ def test_shop_order_replay_and_ledger(stock_item: str, oauth_client: TestClient)
     order = created.json()
     assert order["total_points"] == 500
     assert order["item_count"] == 2
-    assert order["remaining_points_balance"] == 500
+    assert order["remaining_points_balance"] == 600
     (line,) = order["line_items"]
     assert line["coupon_code"] in line["qr_payload"]
     assert line["expires_at"]
@@ -993,8 +1016,8 @@ def test_shop_order_replay_and_ledger(stock_item: str, oauth_client: TestClient)
     assert limited.status_code == 409
     assert limited.json()["error_code"] == "SHOP_DAILY_USER_LIMIT_EXCEEDED"
     ledger = oauth_client.get(LEDGER_URL, headers=bearer, params={"limit": 1}).json()
-    assert (ledger["points_balance"], ledger["lifetime_points_earned"]) == (500, 1000)
-    assert ledger["total_count"] == 2
+    assert (ledger["points_balance"], ledger["lifetime_points_earned"]) == (600, 1100)
+    assert ledger["total_count"] == 3
     (debit,) = ledger["items"]
     assert debit["points_delta"] == -500
     assert debit["reference_entity_id"] == order["id"]
@@ -1073,9 +1096,9 @@ def test_shop_does_not_oversell_last_coupon(stock_item: str, oauth_client: TestC
         ledger = oauth_client.get(LEDGER_URL, headers=bearer).json()
         if result.status_code == 409:
             assert result.json()["error_code"] == "SHOP_ITEM_OUT_OF_STOCK"
-            assert (ledger["points_balance"], ledger["total_count"]) == (250, 1)
+            assert (ledger["points_balance"], ledger["total_count"]) == (350, 2)
         else:
-            assert (ledger["points_balance"], ledger["total_count"]) == (0, 2)
+            assert (ledger["points_balance"], ledger["total_count"]) == (100, 3)
 
 
 def test_shop_grants_virtual_inventory_and_freeze_can_be_activated_once(
@@ -1166,7 +1189,7 @@ def test_shop_donation_unlocks_badge_and_completes_forest(oauth_client: TestClie
             items = [CartLineInput(shop_item_id=DONATION_ID, quantity=5)]
             key = uuid7()
             order = await checkout(connection, user_id, key, items)
-            assert order.remaining_points_balance == 600
+            assert order.remaining_points_balance == 700
             assert await checkout(connection, user_id, key, items) == order
             assert (
                 await connection.fetchval(
@@ -1531,7 +1554,7 @@ def test_recycling_point_report_updates_trust_and_rewards_once(oauth_client: Tes
             == data
         )
         replay_ledger = oauth_client.get(LEDGER_URL, headers=bearer).json()
-        assert (replay_ledger["points_balance"], replay_ledger["total_count"]) == (15, 1)
+        assert (replay_ledger["points_balance"], replay_ledger["total_count"]) == (115, 2)
         for zoom in (11, 14):
             view = oauth_client.get(root, headers=bearer, params={**active_only, "zoom": zoom})
             assert view.status_code == 200, view.text
