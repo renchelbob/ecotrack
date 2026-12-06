@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Added
+- Полная реализация FastAPI + asyncpg + PostGIS бэкенда (`backend/`) с миграциями Alembic `0001`–`0007`, OAuth, шаговым/маршрутным трекингом, 152-ФЗ удалением аккаунта, картой РСО и магазином бонусов.
+- Веб-админка `/admin` (HTTP Basic Auth) для управления партнёрами, товарами магазина, медиатекой логотипов (`shop_media`, `GET /media/{key}`, автооптимизация в `256×256` WebP) и еженедельными совместными событиями «Общий лес» с настраиваемой целью CO₂ и наградой в баллах (`0006_shop_media`, `0007_challenge_reward_points`).
+- Облачный тестовый стенд `staging` на Render + Neon (`scripts/devops/Dockerfile.render`) и проверка живого `/healthz` + `/readyz` в `.github/workflows/cd.yml`.
+- Продуктовая аналитика и план A/B-теста (`docs/lab8/README.md` + 6 скриншотов стенда Yandex AppMetrica, PR #11).
+
 ### Removed
 - Из каталога `screens/` удалены черновики (`01..06`, `10..13`), 23 дубликата `screen_*.png`, устаревший Kotlin-файл `EcoTrackDesignTokens.kt`, а также неиспользуемые `index.html`, `css/index.html` и `screens_layout_specs.css`; оставлены 13 финальных экранов и общая панорама `wireframes.png`.
 
