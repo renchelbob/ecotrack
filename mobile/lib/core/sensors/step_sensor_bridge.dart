@@ -366,8 +366,8 @@ final class StepSensorBridge({
     }
     final profile = await _readLocalProfileMeta();
     final strideLengthCm =
-        (saved?['stride_length_cm'] as num?)?.toInt() ??
         profile?.strideLengthCm ??
+        (saved?['stride_length_cm'] as num?)?.toInt() ??
         Co2Math.defaultStrideLengthCm;
     final totalDistM = Co2Math.computeStepDistanceM(
       cappedSteps,
@@ -392,6 +392,7 @@ final class StepSensorBridge({
           'pedometer_boot_baseline': baseline,
           'raw_sensor_steps': cappedSteps,
           'validated_steps': cappedSteps,
+          'stride_length_cm': strideLengthCm,
           'total_step_distance_m': totalDistM,
           'unallocated_step_distance_m': unallocDistM,
           'auto_default_co2_saved_grams': autoCo2G,
@@ -454,12 +455,34 @@ final class StepSensorBridge({
       return steps;
     }
     if (steps > 0) {
-      await _enqueueStepsOutboxIfConfigured(
-        activityDate: _formatLocalDate(DateTime.now()),
-        now: DateTime.now(),
-        steps: steps,
-        strideLengthCm: profile.strideLengthCm,
-      );
+      final todayIso = _formatLocalDate(DateTime.now());
+      final savedRows = _database.isInitialized
+          ? await _database.database.query(
+              'local_daily_step_summaries',
+              columns: const [
+                'sync_status',
+                'raw_sensor_steps',
+                'stride_length_cm',
+              ],
+              where: 'activity_date = ?',
+              whereArgs: [todayIso],
+              limit: 1,
+            )
+          : const <Map<String, Object?>>[];
+      final alreadySynced =
+          savedRows.isNotEmpty &&
+          savedRows.first['sync_status'] == 'synced' &&
+          (savedRows.first['raw_sensor_steps'] as num?)?.toInt() == steps &&
+          (savedRows.first['stride_length_cm'] as num?)?.toInt() ==
+              profile.strideLengthCm;
+      if (!alreadySynced) {
+        await _enqueueStepsOutboxIfConfigured(
+          activityDate: todayIso,
+          now: DateTime.now(),
+          steps: steps,
+          strideLengthCm: profile.strideLengthCm,
+        );
+      }
     }
     return steps;
   }

@@ -340,6 +340,7 @@ final class OutboxDispatcher({
     required String endpointPath,
     required String payloadJson,
     String? idempotencyKey,
+    Transaction? txn,
   }) async {
     if (operationType == 'create_shop_order') {
       throw ArgumentError.value(
@@ -356,10 +357,10 @@ final class OutboxDispatcher({
       endpointPath: endpointPath,
     );
 
-    final resultKey = await _database.database.transaction((txn) async {
+    Future<String> writeInExecutor(DatabaseExecutor executor) async {
       if (_coalescingOps.contains(operationType) && activityDate != null) {
         final existing = await _findCoalesceTarget(
-          txn: txn,
+          txn: executor,
           operationType: operationType,
           activityDate: activityDate,
         );
@@ -369,7 +370,7 @@ final class OutboxDispatcher({
             existingPayloadJson: existing.payloadJson,
             incomingPayloadJson: payloadJson,
           );
-          final updated = await txn.update(
+          final updated = await executor.update(
             tableName,
             <String, Object?>{
               'idempotency_key': key,
@@ -393,7 +394,7 @@ final class OutboxDispatcher({
         }
       }
 
-      await txn.insert(tableName, <String, Object?>{
+      await executor.insert(tableName, <String, Object?>{
         'idempotency_key': key,
         'operation_type': operationType,
         'http_method': httpMethod.toUpperCase(),
@@ -407,11 +408,18 @@ final class OutboxDispatcher({
         'created_at_ms': nowMs,
       });
       return key;
-    });
+    }
 
+    if (txn != null) {
+      return await writeInExecutor(txn);
+    }
+
+    final resultKey = await _database.database.transaction(writeInExecutor);
     await _emitPendingCount();
     return resultKey;
   }
+
+  Future<void> notifyPendingCount() => _emitPendingCount();
 
   Future<void> flush({int? nowMsOverride}) async {
     final sender = networkSender;

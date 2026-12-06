@@ -10,12 +10,14 @@ import 'package:ecotrack_mobile/core/error/result.dart';
 import 'package:ecotrack_mobile/core/network/dio_client.dart';
 import 'package:ecotrack_mobile/core/network/token_store.dart';
 import 'package:ecotrack_mobile/core/push/push_provider.dart';
+import 'package:ecotrack_mobile/core/router/app_router.dart';
 import 'package:ecotrack_mobile/core/sensors/gps_foreground_service.dart';
 import 'package:ecotrack_mobile/core/sensors/step_sensor_bridge.dart';
 import 'package:ecotrack_mobile/features/auth_fz152/data/auth_repository_impl.dart';
 import 'package:ecotrack_mobile/features/auth_fz152/data/oauth_pkce_client.dart';
 import 'package:ecotrack_mobile/features/auth_fz152/domain/auth_models.dart';
 import 'package:ecotrack_mobile/features/auth_fz152/presentation/auth_bloc.dart';
+import 'package:ecotrack_mobile/features/home_mascot/presentation/home_cubit.dart';
 import 'package:ecotrack_mobile/features/map_activity/domain/map_models.dart';
 import 'package:ecotrack_mobile/features/map_activity/presentation/map_activity_bloc.dart';
 import 'package:ecotrack_mobile/features/profile_social/data/friends_sqlite_dao.dart';
@@ -26,6 +28,7 @@ import 'package:ecotrack_mobile/features/shop/domain/shop_models.dart';
 import 'package:ecotrack_mobile/features/shop/presentation/shop_bloc.dart';
 import 'package:ecotrack_mobile/features/stats/data/stats_sqlite_dao.dart';
 import 'package:ecotrack_mobile/features/stats/domain/stats_models.dart';
+import 'package:ecotrack_mobile/features/stats/presentation/stats_cubit.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -173,6 +176,11 @@ final class _FakeMapRepo() implements MapActivityRepository {
     List<RouteSegmentAllocationInput> allocations,
   )?
   saveAllocOverride;
+  int queryWasteCalls = 0;
+  bool? lastIncludeUnverified;
+  ({double lat, double lon, double accuracy})? knownPosition;
+
+  void emitSummary(DailyActivitySummary summary) => _summaryCtrl.add(summary);
 
   @override
   Stream<DailyActivitySummary> watchDailySummary(String activityDate) =>
@@ -225,13 +233,18 @@ final class _FakeMapRepo() implements MapActivityRepository {
     required double maxLon,
     required int zoom,
     List<WasteFractionCode> fractions = const <WasteFractionCode>[],
-  }) async => const Ok(
-    WastePointsBboxResponse(
-      attributionBannerRu: WastePointsBboxResponse.defaultAttributionBannerRu,
-      totalReturned: 0,
-      points: <WastePointMapItem>[],
-    ),
-  );
+    bool? includeUnverified,
+  }) async {
+    queryWasteCalls += 1;
+    lastIncludeUnverified = includeUnverified;
+    return const Ok(
+      WastePointsBboxResponse(
+        attributionBannerRu: WastePointsBboxResponse.defaultAttributionBannerRu,
+        totalReturned: 0,
+        points: <WastePointMapItem>[],
+      ),
+    );
+  }
 
   @override
   Future<Result<WastePointDetail, AppError>> getWastePointDetail(
@@ -270,7 +283,7 @@ final class _FakeMapRepo() implements MapActivityRepository {
 
   @override
   Future<({double lat, double lon, double accuracy})?>
-  getLastKnownOrCurrentPosition() async => null;
+  getLastKnownOrCurrentPosition() async => knownPosition;
 
   Future<void> close() async {
     await _summaryCtrl.close();
@@ -362,7 +375,7 @@ final class _FakePushProvider() implements PushProvider {
   @override
   Future<void> registerCurrentToken({
     required String deviceId,
-    String platform = 'fcm_android',
+    String? platform,
   }) async {
     registerCalls += 1;
     return;
@@ -382,6 +395,8 @@ final class _FakeFriendsRepo() implements FriendsRepository {
     outgoingRequests: <FriendProfileSummary>[],
   );
   bool failRemoveFriend = false;
+  Future<Result<WakeupNudgeResponse, AppError>> Function(String friendUserId)?
+  nudgeOverride;
 
   @override
   Future<Result<FriendsOverviewResponse, AppError>>
@@ -407,7 +422,72 @@ final class _FakeFriendsRepo() implements FriendsRepository {
   @override
   Future<Result<WakeupNudgeResponse, AppError>> sendWakeupNudge(
     String friendUserId,
-  ) async => Err(AppError.fromCode('VALIDATION_ERROR'));
+  ) async {
+    if (nudgeOverride case final handler?) {
+      return await handler(friendUserId);
+    }
+    return Err(AppError.fromCode('VALIDATION_ERROR'));
+  }
+}
+
+final class _FakeStatsRepo() implements StatsRepository {
+  EmissionsStatisticsResponse Function(String period)? emissionsBuilder;
+
+  @override
+  Future<Result<EmissionsStatisticsResponse, AppError>> getEmissionsStatistics(
+    String period, {
+    String? referenceDate,
+  }) async {
+    if (emissionsBuilder case final builder?) {
+      return Ok(builder(period));
+    }
+    return Ok(
+      EmissionsStatisticsResponse(
+        period: period,
+        periodTotalCo2SavedGrams: 1200,
+        periodTotalSteps: 6000,
+        periodTotalDistanceM: 4440,
+        buckets: const <EmissionsBucketItem>[],
+        equivalents: EcoEquivalentsMetrics.fromCo2Grams(1200),
+      ),
+    );
+  }
+
+  @override
+  Future<Result<PaginatedActivityHistoryResponse, AppError>>
+  getActivityHistory({int limit = 20, int offset = 0}) async => const Ok(
+    PaginatedActivityHistoryResponse(
+      totalCount: 0,
+      limit: 20,
+      offset: 0,
+      items: <DailyActivitySummary>[],
+    ),
+  );
+
+  @override
+  Future<Result<EcoEquivalentsResponse, AppError>> getEcoEquivalents() async =>
+      Ok(
+        EcoEquivalentsResponse(
+          lifetime: EcoEquivalentsMetrics.fromCo2Grams(1200),
+          currentWeek: EcoEquivalentsMetrics.fromCo2Grams(600),
+        ),
+      );
+
+  @override
+  Future<Result<FriendsLeaderboardResponse, AppError>>
+  getWeeklyLeaderboard() async => const Ok(
+    FriendsLeaderboardResponse(
+      isoYear: 2026,
+      isoWeek: 49,
+      weekStartDate: '2026-11-30',
+      weekEndDate: '2026-12-06',
+      entries: <LeaderboardEntry>[],
+    ),
+  );
+
+  @override
+  Future<Result<SharedForestChallengeResponse, AppError>>
+  getCurrentSharedForest() async => Err(AppError.fromCode('NOT_FOUND'));
 }
 
 void main() {
@@ -1995,4 +2075,220 @@ void main() {
       });
     },
   );
+
+  group('Code review MAJOR regression guards', () {
+    test('AppRouter.resolveDeepLinkLocation resolves custom schemes and rejects unsafe paths', () {
+      expect(
+        AppRouter.resolveDeepLinkLocation('ecotrack://friend/ECO-123'),
+        equals('/profile/friends?code=ECO-123'),
+      );
+      expect(
+        AppRouter.resolveDeepLinkLocation('ecotrack://shop/orders/qr'),
+        equals('/shop/orders/qr'),
+      );
+      expect(
+        AppRouter.resolveDeepLinkLocation('ecotrack://stats'),
+        equals('/stats'),
+      );
+      final mapLoc = AppRouter.resolveDeepLinkLocation(
+        'ecotrack://map?mode=routes',
+      );
+      expect(mapLoc, startsWith('/map?mode=routes&r='));
+      expect(
+        AppRouter.resolveDeepLinkLocation('/evil/unknown'),
+        equals('/home'),
+      );
+      expect(
+        AppRouter.resolveDeepLinkLocation('ecotrack://evil/unknown'),
+        isNull,
+      );
+    });
+
+    test('FriendsCubit.sendNudge re-reads fresh state and preserves concurrent removal', () async {
+      const friendA = FriendProfileSummary(
+        friendshipId: 'fr-a',
+        userId: 'friend-a',
+        displayName: 'Аня',
+        friendCode: 'ECO-AAAA-1111',
+        status: .accepted,
+        currentStreakDays: 3,
+        isStatsVisibleToFriends: true,
+        canSendWakeupNudgeToday: true,
+        weeklyCo2SavedGrams: 120,
+      );
+      const friendB = FriendProfileSummary(
+        friendshipId: 'fr-b',
+        userId: 'friend-b',
+        displayName: 'Борис',
+        friendCode: 'ECO-BBBB-2222',
+        status: .accepted,
+        currentStreakDays: 5,
+        isStatsVisibleToFriends: true,
+        canSendWakeupNudgeToday: true,
+        weeklyCo2SavedGrams: 240,
+      );
+      final nudgeGate = Completer<Result<WakeupNudgeResponse, AppError>>();
+      final friendsRepo = _FakeFriendsRepo()
+        ..overview = const FriendsOverviewResponse(
+          myFriendCode: 'ECO-SELF-9999',
+          friends: <FriendProfileSummary>[friendA, friendB],
+          incomingRequests: <FriendProfileSummary>[],
+          outgoingRequests: <FriendProfileSummary>[],
+        )
+        ..nudgeOverride = (_) => nudgeGate.future;
+
+      final cubit = FriendsCubit(friendsRepo);
+      addTearDown(cubit.close);
+
+      await cubit.load();
+      final nudgeFuture = cubit.sendNudge('friend-a');
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      // Simulate concurrent deletion of friend-b while nudge is in flight.
+      friendsRepo.overview = const FriendsOverviewResponse(
+        myFriendCode: 'ECO-SELF-9999',
+        friends: <FriendProfileSummary>[friendA],
+        incomingRequests: <FriendProfileSummary>[],
+        outgoingRequests: <FriendProfileSummary>[],
+      );
+      await cubit.removeFriend('friend-b');
+
+      nudgeGate.complete(
+        const Ok(
+          WakeupNudgeResponse(
+            nudgeId: 'nudge-1',
+            receiverId: 'friend-a',
+            nudgeDate: '2026-12-06',
+            pushDelivered: true,
+            sentAt: '2026-12-06T08:00:00Z',
+          ),
+        ),
+      );
+      await nudgeFuture;
+
+      final loaded = cubit.state as FriendsLoaded;
+      expect(
+        loaded.overview.friends.map((f) => f.userId).toList(),
+        equals(<String>['friend-a']),
+      );
+      expect(loaded.overview.friends.single.canSendWakeupNudgeToday, isFalse);
+    });
+
+    test('HomeCubit updates pointsBalance downward when summary stream decreases balance', () async {
+      final profileRepo = _FakeProfileRepo()
+        ..profile = _testUserProfile().copyWith(pointsBalance: 500);
+      final mapRepo = _FakeMapRepo();
+      addTearDown(() async {
+        await profileRepo.close();
+        await mapRepo.close();
+      });
+
+      final cubit = HomeCubit(profileRepo, mapRepo);
+      addTearDown(cubit.close);
+      await cubit.loadHome();
+
+      final now = DateTime.now();
+      final todayIso =
+          '${now.year.toString().padLeft(4, '0')}-'
+          '${now.month.toString().padLeft(2, '0')}-'
+          '${now.day.toString().padLeft(2, '0')}';
+      final lowerSummary = DailyActivitySummary.emptyForDate(
+        todayIso,
+        pointsBalance: 320,
+      );
+      mapRepo.emitSummary(lowerSummary);
+      final updated = await cubit.stream.firstWhere(
+        (s) => s is HomeReady && s.profile.pointsBalance == 320,
+      ) as HomeReady;
+      expect(updated.profile.pointsBalance, equals(320));
+    });
+
+    test('MapActivityBloc queries unverified points on mode switch and rejects report without GPS', () async {
+      final mapRepo = _FakeMapRepo()..knownPosition = null;
+      final profileRepo = _FakeProfileRepo();
+      addTearDown(() async {
+        await mapRepo.close();
+        await profileRepo.close();
+      });
+
+      final bloc = MapActivityBloc(mapRepo, profileRepo);
+      addTearDown(bloc.close);
+
+      bloc.add(const MapStarted(initialMode: .recyclingMap));
+      await bloc.stream.firstWhere((s) => s is MapActivityReady);
+
+      bloc.add(
+        const MapWastePointsBboxChanged(
+          minLat: 58.55,
+          minLon: 49.55,
+          maxLat: 58.65,
+          maxLon: 49.70,
+          zoom: 14,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 420));
+      expect(mapRepo.lastIncludeUnverified, isTrue);
+
+      bloc.add(const MapModeToggled(.myRoutes));
+      await bloc.stream.firstWhere(
+        (s) => s is MapActivityReady && s.mode == .myRoutes,
+      );
+
+      final prevCalls = mapRepo.queryWasteCalls;
+      bloc.add(const MapModeToggled(.recyclingMap));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(mapRepo.queryWasteCalls, greaterThan(prevCalls));
+      expect(mapRepo.lastIncludeUnverified, isTrue);
+
+      bloc.add(
+        const MapWasteReportSubmitted(pointId: 'wp-1', reportType: .missingBin),
+      );
+      final tooFar = await bloc.stream.firstWhere(
+        (s) =>
+            s is MapActivityReady &&
+            s.bannerError?.code == 'REPORT_USER_TOO_FAR_FROM_POINT' &&
+            !s.isSubmitting,
+      ) as MapActivityReady;
+      expect(tooFar.isSubmitting, isFalse);
+    });
+
+    test(
+      'StatsCubit preserves 7-day overviewEmissions across period changes',
+      () async {
+        final statsRepo = _FakeStatsRepo()
+          ..emissionsBuilder = (period) => EmissionsStatisticsResponse(
+            period: period,
+            periodTotalCo2SavedGrams: period == 'months' ? 9800 : 1400,
+            periodTotalSteps: period == 'months' ? 42000 : 6000,
+            periodTotalDistanceM: period == 'months' ? 31000 : 4440,
+            buckets: const <EmissionsBucketItem>[],
+            equivalents: EcoEquivalentsMetrics.fromCo2Grams(
+              period == 'months' ? 9800 : 1400,
+            ),
+          );
+        final friendsRepo = _FakeFriendsRepo();
+        final cubit = StatsCubit(statsRepo, friendsRepo);
+        addTearDown(cubit.close);
+
+        await cubit.loadStats();
+        final initial = cubit.state as StatsLoaded;
+        expect(initial.overview7DayEmissions.period, equals('days'));
+        expect(
+          initial.overview7DayEmissions.periodTotalCo2SavedGrams,
+          equals(1400),
+        );
+
+        await cubit.changePeriod('months');
+        final afterPeriod = cubit.state as StatsLoaded;
+        expect(afterPeriod.selectedPeriod, equals('months'));
+        expect(afterPeriod.emissions.period, equals('months'));
+        expect(afterPeriod.emissions.periodTotalCo2SavedGrams, equals(9800));
+        expect(afterPeriod.overview7DayEmissions.period, equals('days'));
+        expect(
+          afterPeriod.overview7DayEmissions.periodTotalCo2SavedGrams,
+          equals(1400),
+        );
+      },
+    );
+  });
 }

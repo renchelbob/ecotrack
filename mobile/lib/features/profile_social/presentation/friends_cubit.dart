@@ -168,10 +168,14 @@ final class FriendsCubit(final FriendsRepository _friendsRepo)
     if (isClosed) {
       return;
     }
-    final updatedNudging = {...nextNudging}..remove(userId);
+    final latest = state;
+    if (latest is! FriendsLoaded) {
+      return;
+    }
+    final updatedNudging = {...latest.nudgingUserIds}..remove(userId);
     switch (result) {
       case Ok():
-        final updatedFriends = current.overview.friends
+        final updatedFriends = latest.overview.friends
             .map(
               (f) => f.userId == userId
                   ? FriendProfileSummary(
@@ -192,12 +196,12 @@ final class FriendsCubit(final FriendsRepository _friendsRepo)
             )
             .toList();
         emit(
-          current.copyWith(
+          latest.copyWith(
             overview: FriendsOverviewResponse(
-              myFriendCode: current.overview.myFriendCode,
+              myFriendCode: latest.overview.myFriendCode,
               friends: updatedFriends,
-              incomingRequests: current.overview.incomingRequests,
-              outgoingRequests: current.overview.outgoingRequests,
+              incomingRequests: latest.overview.incomingRequests,
+              outgoingRequests: latest.overview.outgoingRequests,
             ),
             nudgingUserIds: updatedNudging,
             feedbackMessage: 'Уведомление «Разбудить зверька» отправлено!',
@@ -205,7 +209,7 @@ final class FriendsCubit(final FriendsRepository _friendsRepo)
         );
       case Err(:final error):
         emit(
-          current.copyWith(nudgingUserIds: updatedNudging, activeError: error),
+          latest.copyWith(nudgingUserIds: updatedNudging, activeError: error),
         );
     }
   }

@@ -205,7 +205,12 @@ final class MapActivityBloc(
   StreamSubscription<bool>? _gpsStateSub;
   ({double minLat, double minLon, double maxLat, double maxLon, int zoom})?
   _lastBbox;
+  ({double minLat, double minLon, double maxLat, double maxLon, int zoom})?
+  _lastWasteBbox;
+  DateTime? _lastWasteFetchAt;
   int _dateSelectionSeq = 0;
+
+  static const Duration _wastePointsStaleTtl = Duration(seconds: 60);
 
   static final RegExp _isoDateRegex = RegExp(r'^\d{4}-\d{2}-\d{2}$');
 
@@ -320,8 +325,14 @@ final class MapActivityBloc(
   ) async {
     if (state case final MapActivityReady ready) {
       emit(ready.copyWith(mode: event.mode, clearFeedback: true));
-      if (event.mode == .recyclingMap && ready.wasteView.points.isEmpty) {
-        final box = _lastBbox ?? _defaultBboxForPosition(ready.currentPosition);
+      final box = _lastBbox ?? _defaultBboxForPosition(ready.currentPosition);
+      final fetchedAt = _lastWasteFetchAt;
+      final isStale =
+          ready.wasteView.points.isEmpty ||
+          _lastWasteBbox != box ||
+          fetchedAt == null ||
+          DateTime.now().difference(fetchedAt) >= _wastePointsStaleTtl;
+      if (event.mode == .recyclingMap && isStale) {
         add(
           MapWastePointsBboxChanged(
             minLat: box.minLat,
@@ -537,11 +548,20 @@ final class MapActivityBloc(
         maxLon: event.maxLon,
         zoom: event.zoom,
         fractions: ready.wasteView.activeFilters.toList(),
+        includeUnverified: true,
       );
       if (isClosed) return;
       if (state case final MapActivityReady current) {
         switch (res) {
           case Ok(:final value):
+            _lastWasteBbox = (
+              minLat: event.minLat,
+              minLon: event.minLon,
+              maxLat: event.maxLat,
+              maxLon: event.maxLon,
+              zoom: event.zoom,
+            );
+            _lastWasteFetchAt = DateTime.now();
             emit(
               current.copyWith(
                 wasteView: current.wasteView.copyWith(
@@ -653,15 +673,23 @@ final class MapActivityBloc(
           ready.currentPosition ??
           await _mapRepo.getLastKnownOrCurrentPosition();
       if (isClosed) return;
-      final selected = ready.wasteView.selectedPoint;
-      final lat = pos?.lat ?? selected?.lat ?? 58.6035;
-      final lon = pos?.lon ?? selected?.lon ?? 49.6680;
+      if (pos == null) {
+        if (state case final MapActivityReady current) {
+          emit(
+            current.copyWith(
+              isSubmitting: false,
+              bannerError: AppError.fromCode('REPORT_USER_TOO_FAR_FROM_POINT'),
+            ),
+          );
+        }
+        return;
+      }
       final res = await _mapRepo.submitWastePointReport(
         pointId: event.pointId,
         reportType: event.reportType,
         comment: event.comment,
-        userLat: lat,
-        userLon: lon,
+        userLat: pos.lat,
+        userLon: pos.lon,
       );
       if (isClosed) return;
       if (state case final MapActivityReady current) {

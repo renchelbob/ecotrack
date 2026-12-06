@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:ecotrack_mobile/core/database/outbox_dispatcher.dart';
 import 'package:ecotrack_mobile/core/database/sqlite_database.dart';
@@ -76,15 +75,9 @@ void main() {
       },
     );
 
-    test('Per-date causal barrier, coalescing, and idempotency key invariance hold across randomized traces', () async {
-      final rng = math.Random(20261124);
-      for (var run = 0; run < 25; run++) {
-        final length = 3 + rng.nextInt(10);
-        final ops = List<_FsmOp>.generate(
-          length,
-          (_) => _FsmOp.values[rng.nextInt(_FsmOp.values.length)],
-        );
-
+    Glados(any.listWithLengthInRange(3, 12, any.choose(_FsmOp.values))).test(
+      'Per-date causal barrier, coalescing, and idempotency key invariance hold across randomized traces',
+      (ops) async {
         await openMemoryDb();
         var isOnline = true;
         var forceRateLimit = false;
@@ -216,14 +209,14 @@ void main() {
             await dispatcher.countPending(),
             equals(0),
             reason:
-                'Run $run leftover: ${leftover.map((e) => '${e.operationType}:${e.status}:r${e.retryCount}:nr=${e.nextRetryAtMs}:v=$virtualNow').toList()}',
+                'Trace ${ops.length} leftover: ${leftover.map((e) => '${e.operationType}:${e.status}:r${e.retryCount}:nr=${e.nextRetryAtMs}:v=$virtualNow').toList()}',
           );
         } finally {
           dispatcher.dispose();
           await SqliteDatabase.instance.close();
         }
-      }
-    });
+      },
+    );
 
     test('Retries transition to pending for <12 failures and failed_permanent on 12th', () async {
       await openMemoryDb();

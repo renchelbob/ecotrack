@@ -228,10 +228,6 @@ final class ProfileSettingsCubit(
       }
       switch (res) {
         case Ok():
-          await _profileRepo.getProfile(forceRefresh: true);
-          if (isClosed) {
-            return;
-          }
           await load();
         case Err(:final error):
           emit(loaded.copyWith(isSaving: false, activeError: error));
@@ -279,6 +275,9 @@ final class ProfileSettingsCubit(
     if (state case final ProfileSettingsLoaded loaded) {
       emit(loaded.copyWith(isSaving: true, clearError: true));
       final res = await _profileRepo.equipMascotAccessory(code);
+      if (isClosed) {
+        return;
+      }
       switch (res) {
         case Ok(value: final updatedProfile):
           final updatedInv = switch (await _profileRepo

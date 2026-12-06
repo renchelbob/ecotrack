@@ -103,10 +103,10 @@ enum ReportType(
   final String labelRu,
   final double trustDelta,
 ) {
-  confirmWorking('confirm_working', '✓ Работает', 10.0),
-  overflowing('overflowing', '⚠ Переполнен', -8.0),
-  missingBin('missing_bin', '✕ Закрыт / Нет бака', -25.0),
-  wrongFractions('wrong_fractions', '≠ Неверные фракции', -15.0),
+  confirmWorking('confirm_working', 'Работает', 10.0),
+  overflowing('overflowing', 'Переполнен', -8.0),
+  missingBin('missing_bin', 'Закрыт / Нет бака', -25.0),
+  wrongFractions('wrong_fractions', 'Неверные фракции', -15.0),
   inaccessible('inaccessible', 'Нет доступа', -12.0),
   photoUpdate('photo_update', 'Обновить фото', 5.0);
 
@@ -1010,6 +1010,7 @@ abstract interface class MapActivityRepository() {
     required double maxLon,
     required int zoom,
     List<WasteFractionCode> fractions = const <WasteFractionCode>[],
+    bool? includeUnverified,
   });
   Future<Result<WastePointDetail, AppError>> getWastePointDetail(
     String pointId,

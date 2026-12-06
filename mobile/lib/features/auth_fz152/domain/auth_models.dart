@@ -155,7 +155,10 @@ final class const AuthSession({
             tokenType: tokenType,
             expiresInSeconds: expiresInSeconds,
             isForeignProviderLabMode: isForeignLabMode,
-            labModeWarningBanner: json['lab_mode_warning_banner'] as String?,
+            labModeWarningBanner: switch (json['lab_mode_warning_banner']) {
+              final String s => s,
+              _ => null,
+            },
             user: value,
           ),
         ),

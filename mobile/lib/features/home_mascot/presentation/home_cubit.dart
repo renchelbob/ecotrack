@@ -94,10 +94,7 @@ final class HomeCubit(
     if (isClosed) return;
     if (state case final HomeReady ready) {
       final updatedProfile = ready.profile.copyWith(
-        pointsBalance: math.max(
-          ready.profile.pointsBalance,
-          summary.pointsBalance,
-        ),
+        pointsBalance: summary.pointsBalance,
       );
       final mascot = _buildVisualState(
         profile: updatedProfile,

@@ -468,7 +468,10 @@ final class GpsForegroundService({
           LatLng(prevLat, prevLon),
           LatLng(pos.latitude, pos.longitude),
         );
-        deltaDistanceM = _sanitizeNonNegFinite(rawDist);
+        deltaDistanceM = Co2Math.roundHalfUpDecimals(
+          _sanitizeNonNegFinite(rawDist),
+          2,
+        );
         final prevSteps =
             liveBootSteps != null &&
                 (_unseededSeqNosByDate[activityDate]?.contains(

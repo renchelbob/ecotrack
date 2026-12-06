@@ -7,12 +7,14 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 final class FcmPushProvider({
   final DioClient? dioClient,
   final FirebaseMessaging? messaging,
   final FlutterLocalNotificationsPlugin? localNotifications,
 }) implements PushProvider {
+  static const String _lastTokenPrefsKey = 'ecotrack_last_push_token';
   static const String _channelId = 'ecotrack_social_nudges';
   static const String _channelName = 'Эко-уведомления и друзья';
   static const String _channelDescription =
@@ -29,6 +31,7 @@ final class FcmPushProvider({
   StreamSubscription<RemoteMessage>? _fcmForegroundSub;
   StreamSubscription<RemoteMessage>? _fcmTapSub;
   String? _lastRegisteredToken;
+  String? _lastRegisteredDeviceId;
   Future<void>? _initFuture;
   bool _fcmAvailable = false;
 
@@ -65,7 +68,11 @@ final class FcmPushProvider({
     const androidSettings = AndroidInitializationSettings(
       '@mipmap/ic_launcher',
     );
-    const initSettings = InitializationSettings(android: androidSettings);
+    const darwinSettings = DarwinInitializationSettings();
+    const initSettings = InitializationSettings(
+      android: androidSettings,
+      iOS: darwinSettings,
+    );
     try {
       await _notifications.initialize(
         initSettings,
@@ -149,7 +156,10 @@ final class FcmPushProvider({
   Future<void> _handleForegroundRemoteMessage(RemoteMessage message) async {
     final title = message.notification?.title ?? 'EcoTrack';
     final body = message.notification?.body ?? '';
-    final deepLink = message.data['deep_link'] as String?;
+    final deepLink = switch (message.data['deep_link']) {
+      final String link when link.isNotEmpty => link,
+      _ => null,
+    };
     final dataMap = <String, Object?>{};
     for (final entry in message.data.entries) {
       dataMap[entry.key] = entry.value;
@@ -185,7 +195,11 @@ final class FcmPushProvider({
       importance: Importance.high,
       priority: Priority.high,
     );
-    const details = NotificationDetails(android: androidDetails);
+    const darwinDetails = DarwinNotificationDetails();
+    const details = NotificationDetails(
+      android: androidDetails,
+      iOS: darwinDetails,
+    );
     try {
       await _notifications.show(
         DateTime.now().millisecondsSinceEpoch % 100000,
@@ -221,7 +235,7 @@ final class FcmPushProvider({
   @override
   Future<void> registerCurrentToken({
     required String deviceId,
-    String platform = 'fcm_android',
+    String? platform,
   }) async {
     final client = dioClient;
     if (client == null) {
@@ -232,10 +246,14 @@ final class FcmPushProvider({
     if (token == null || token.length < 8) {
       return;
     }
+    if (_lastRegisteredToken == token && _lastRegisteredDeviceId == deviceId) {
+      return;
+    }
+    final effectivePlatform = platform ?? PushProvider.defaultPlatform;
     final res = await client.post<void>(
       '/api/v1/push/tokens',
       data: <String, Object?>{
-        'platform': platform,
+        'platform': effectivePlatform,
         'token': token,
         'device_id': deviceId,
       },
@@ -243,6 +261,9 @@ final class FcmPushProvider({
     );
     if (res.isOk) {
       _lastRegisteredToken = token;
+      _lastRegisteredDeviceId = deviceId;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_lastTokenPrefsKey, token);
     }
   }
 
@@ -252,7 +273,15 @@ final class FcmPushProvider({
     if (client == null) {
       return;
     }
-    final token = _lastRegisteredToken ?? await getDevicePushToken();
+    var token = _lastRegisteredToken;
+    if (token == null) {
+      final prefs = await SharedPreferences.getInstance();
+      token = prefs.getString(_lastTokenPrefsKey);
+    }
+    if (token == null) {
+      await initialize();
+      token = await getDevicePushToken();
+    }
     if (token == null || token.length < 8) {
       return;
     }
@@ -261,6 +290,9 @@ final class FcmPushProvider({
       parser: _ignoreVoidResponse,
     );
     _lastRegisteredToken = null;
+    _lastRegisteredDeviceId = null;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_lastTokenPrefsKey);
   }
 
   static void _ignoreVoidResponse(Object? _) {

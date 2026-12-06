@@ -72,8 +72,7 @@ final class SyncStatusCubit(
     emit(
       state.copyWith(
         pendingOutboxCount: count,
-        isOnline:
-            count == 0 || count < state.pendingOutboxCount || state.isOnline,
+        isOnline: count < state.pendingOutboxCount || state.isOnline,
         lastSyncedEpochMs: syncedAt,
       ),
     );

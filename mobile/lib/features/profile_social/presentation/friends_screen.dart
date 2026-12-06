@@ -345,12 +345,12 @@ final class const _IncomingRequestRow({
           ),
           const SizedBox(width: 8),
           ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 40),
+            constraints: const BoxConstraints(minHeight: 48),
             child: ElevatedButton(
               onPressed: () =>
                   unawaited(cubit.respond(friend.friendshipId, 'accept')),
               style: ElevatedButton.styleFrom(
-                minimumSize: const Size(76, 40),
+                minimumSize: const Size(76, 48),
                 padding: const .symmetric(horizontal: 14),
                 shape: const RoundedRectangleBorder(
                   borderRadius: .all(.circular(10)),

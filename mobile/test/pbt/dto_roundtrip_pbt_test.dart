@@ -246,5 +246,47 @@ void main() {
         );
       },
     );
+
+    Glados3(
+      any.intInRange(0, 100),
+      any.intInRange(1, 5000),
+      any.choose(TransportModeCode.values),
+    ).test('RouteSegmentAllocationItem toJson / fromJson round-trip parity', (
+      startSeq,
+      steps,
+      mode,
+    ) {
+      final endSeq = startSeq + 4;
+      final distM = steps * 0.74;
+      final rate = mode.defaultCo2GramsPerMeter;
+      final item = RouteSegmentAllocationItem(
+        id: 'alloc-$startSeq-$steps',
+        idempotencyKey: 'idem-$startSeq-$steps',
+        startSeqNo: startSeq,
+        endSeqNo: endSeq,
+        segmentDistanceM: distM,
+        segmentSteps: steps,
+        replacedTransportMode: mode,
+        appliedCo2GPerMeter: rate,
+        confidenceFactor: 1.0,
+        isAutoCalculated: false,
+        co2SavedGrams: (distM * rate).round(),
+        coordinates: const [
+          LatLonPair(lat: 58.6035, lon: 49.6680),
+          LatLonPair(lat: 58.6042, lon: 49.6691),
+        ],
+      );
+      final roundTripped = RouteSegmentAllocationItem.fromJson(item.toJson());
+      expect(roundTripped.isOk, isTrue);
+      final parsed = roundTripped.valueOrNull;
+      expect(parsed?.id, equals(item.id));
+      expect(parsed?.idempotencyKey, equals(item.idempotencyKey));
+      expect(parsed?.startSeqNo, equals(item.startSeqNo));
+      expect(parsed?.endSeqNo, equals(item.endSeqNo));
+      expect(parsed?.segmentSteps, equals(item.segmentSteps));
+      expect(parsed?.replacedTransportMode, equals(item.replacedTransportMode));
+      expect(parsed?.co2SavedGrams, equals(item.co2SavedGrams));
+      expect(parsed?.coordinates, hasLength(2));
+    });
   });
 }

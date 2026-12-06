@@ -131,7 +131,7 @@ final class const _StatsLoadedBody({
             ),
           ],
           const SizedBox(height: 16),
-          _EmissionsOverviewCard(emissions: loaded.emissions),
+          _EmissionsOverviewCard(emissions: loaded.overview7DayEmissions),
           const SizedBox(height: 12),
           _HistoryPreviewCard(history: loaded.history),
           const SizedBox(height: 12),
@@ -291,6 +291,11 @@ final class const _StackedEmissionsBarChart({
                 if (idx < 0 || idx >= buckets.length) {
                   return const SizedBox.shrink();
                 }
+                if (buckets.length > 7 &&
+                    idx.isOdd &&
+                    idx != buckets.length - 1) {
+                  return const SizedBox.shrink();
+                }
                 return Padding(
                   padding: const .only(top: 6),
                   child: Text(
@@ -434,7 +439,9 @@ final class const _ActivityRowTile({required final DailyActivitySummary item})
     final dateRu = EcoFormatters.formatRuDate(item.activityDate);
     return InkWell(
       onTap: _isEditable
-          ? () => context.go('/map?mode=routes&date=${item.activityDate}')
+          ? () => context.go(
+              '/map?mode=routes&date=${item.activityDate}&r=${DateTime.now().microsecondsSinceEpoch}',
+            )
           : null,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 56),
@@ -527,9 +534,9 @@ final class const _EquivalentsBentoGrid({
                 child: _EquivalentCardTile(
                   title: 'Бензин и авто',
                   metricText:
-                      '${EcoFormatters.formatDecimal(metrics.gasolineLitersSaved, decimals: 2)}${EcoFormatters.nbsp}л',
+                      '${EcoFormatters.formatDecimal(metrics.carKmAvoided)}${EcoFormatters.nbsp}км на авто',
                   subtitle:
-                      'Избежано ${EcoFormatters.formatDecimal(metrics.carKmAvoided)}${EcoFormatters.nbsp}км на авто',
+                      'Не сожжено ${EcoFormatters.formatDecimal(metrics.gasolineLitersSaved, decimals: 2)}${EcoFormatters.nbsp}л топлива',
                   icon: PhosphorIconsRegular.gasPump,
                   stage: stage,
                   onTap: () => context.push('/stats/equivalents/gasoline'),
@@ -699,6 +706,12 @@ final class const _LeaderboardRow({
                       ? stage.primary
                       : EcoColors.inkSecondary,
                 ),
+              ),
+              const SizedBox(width: 8),
+              _LeaderboardAvatar(
+                displayName: entry.displayName,
+                avatarUrl: entry.avatarUrl,
+                stage: stage,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -994,13 +1007,14 @@ final class const _TransportSharesDonutSection({
       switch (modeCode) {
         'walking' || 'pedestrian' => stage.primary,
         'bus' => EcoColors.transportBus,
-        'metro' || 'tram' => EcoColors.transportRail,
+        'metro' || 'tram' || 'gps_allocated' => EcoColors.transportRail,
         'car_ev' || 'bike' || 'bicycle' => EcoColors.transportEvBike,
         'personal_car' => EcoColors.transportPersonalCar,
+        'car_avg' ||
         'car_compact' ||
         'car_sedan' ||
         'car_suv' => EcoColors.transportAverageCar,
-        'auto_default' => EcoColors.transportAutoDefault,
+        'auto_steps' || 'auto_default' => EcoColors.transportAutoDefault,
         _ => _fallbackPalette(stage)[index % 5],
       };
 
@@ -1128,15 +1142,10 @@ final class _ActivityHistoryDrilldownScreenState()
                           onChanged: (code) =>
                               unawaited(cubit.changePeriod(code)),
                         ),
-                        if (state.emissions.buckets.isNotEmpty) ...[
+                        if (_historyDateRangeText(state)
+                            case final rangeText?) ...[
                           const SizedBox(height: 10),
-                          Text(
-                            EcoFormatters.formatRuDateRange(
-                              state.emissions.buckets.first.startDate,
-                              state.emissions.buckets.last.endDate,
-                            ),
-                            style: EcoTypography.caption,
-                          ),
+                          Text(rangeText, style: EcoTypography.caption),
                         ],
                       ],
                     ),
@@ -1550,6 +1559,79 @@ final class const _EquivalentDetailRow({
       ),
     );
   }
+}
+
+final class const _LeaderboardAvatar({
+  required final String displayName,
+  required final String? avatarUrl,
+  required final EcoStage stage,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final trimmed = displayName.trim();
+    final initial = trimmed.isNotEmpty ? trimmed[0].toUpperCase() : '?';
+    final url = avatarUrl?.trim();
+    return SizedBox(
+      width: 32,
+      height: 32,
+      child: ClipOval(
+        child: ColoredBox(
+          color: stage.softTint,
+          child: url != null && url.isNotEmpty
+              ? Image.network(
+                  url,
+                  fit: .cover,
+                  errorBuilder: (_, _, _) => Center(
+                    child: Text(
+                      initial,
+                      style: EcoTypography.labelSmall.copyWith(
+                        color: stage.primary,
+                        fontWeight: .w700,
+                      ),
+                    ),
+                  ),
+                )
+              : Center(
+                  child: Text(
+                    initial,
+                    style: EcoTypography.labelSmall.copyWith(
+                      color: stage.primary,
+                      fontWeight: .w700,
+                    ),
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+String? _historyDateRangeText(StatsLoaded state) {
+  if (state.selectedPeriod == 'days') {
+    final items = state.history.items;
+    if (items.isEmpty) {
+      return null;
+    }
+    var minDate = items.first.activityDate;
+    var maxDate = items.first.activityDate;
+    for (final item in items) {
+      if (item.activityDate.compareTo(minDate) < 0) {
+        minDate = item.activityDate;
+      }
+      if (item.activityDate.compareTo(maxDate) > 0) {
+        maxDate = item.activityDate;
+      }
+    }
+    return EcoFormatters.formatRuDateRange(minDate, maxDate);
+  }
+  final buckets = state.emissions.buckets;
+  if (buckets.isEmpty) {
+    return null;
+  }
+  return EcoFormatters.formatRuDateRange(
+    buckets.first.startDate,
+    buckets.last.endDate,
+  );
 }
 
 final class const _StatsSkeletonView({super.key}) extends StatelessWidget {

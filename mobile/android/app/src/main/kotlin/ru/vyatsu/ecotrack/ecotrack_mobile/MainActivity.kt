@@ -29,8 +29,18 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val handledAsOAuth = handleOAuthCallbackIntent(intent) || isOAuthCallbackIntent(intent)
+        val sanitizedIntent = if (handledAsOAuth) {
+            Intent(intent).apply {
+                data = null
+            }
+        } else {
+            intent
+        }
+        if (handledAsOAuth) {
+            setIntent(sanitizedIntent)
+        }
         super.onCreate(savedInstanceState)
-        handleOAuthCallbackIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {

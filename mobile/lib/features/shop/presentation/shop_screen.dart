@@ -39,7 +39,7 @@ IconData _iconForShopItem(ShopItemType type, String imageAssetKey) {
     .partnerCoupon => PhosphorIconsRegular.ticket,
     .virtualStreakFreeze => PhosphorIconsRegular.snowflake,
     .virtualEcoDonation => PhosphorIconsRegular.plant,
-    .mascotAccessory => PhosphorIconsRegular.sparkle,
+    .mascotAccessory => PhosphorIconsRegular.coatHanger,
   };
 }
 
@@ -171,70 +171,35 @@ final class _ShopScreenState() extends State<ShopScreen> {
   Widget build(BuildContext context) {
     final disableAnimations =
         MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    return BlocConsumer<ShopBloc, ShopState>(
-      listenWhen: (prev, curr) {
-        if (curr is! ShopLoaded) return false;
-        if (prev is! ShopLoaded) {
-          return curr.bannerError != null || curr.feedbackMessage != null;
-        }
-        return prev.bannerError != curr.bannerError ||
-            prev.feedbackMessage != curr.feedbackMessage;
-      },
-      listener: (context, state) {
-        if (state case final ShopLoaded loaded) {
-          if (loaded.bannerError case final err?) {
-            EcoErrorBannerPresenter.show(context, err);
-            context.read<ShopBloc>().add(const ShopFeedbackCleared());
-          } else if (loaded.feedbackMessage case final msg?) {
-            EcoTopBannerOverlay.instance.showMessage(msg);
-            context.read<ShopBloc>().add(const ShopFeedbackCleared());
-          }
-        }
-      },
-      builder: (context, state) => Scaffold(
-        backgroundColor: EcoColors.canvas,
-        body: SafeArea(
-          child: AnimatedSwitcher(
-            duration: disableAnimations
-                ? Duration.zero
-                : EcoTheme.motionDuration,
-            switchInCurve: EcoTheme.motionCurve,
-            child: switch (state) {
-              ShopLoading() => const _ShopSkeletonView(
-                key: ValueKey('shop_load'),
-              ),
-              ShopFailure(:final error) => Center(
-                key: const ValueKey('shop_err'),
-                child: Padding(
-                  padding: const .all(24),
-                  child: Column(
-                    mainAxisSize: .min,
-                    children: [
-                      const Icon(
-                        PhosphorIconsRegular.warningCircle,
-                        size: 40,
-                        color: EcoColors.error,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(error.uiMessageRu, textAlign: .center),
-                      const SizedBox(height: 14),
-                      ElevatedButton(
-                        onPressed: () => context.read<ShopBloc>().add(
-                          const ShopCatalogRequested(),
-                        ),
-                        child: const Text('Повторить'),
-                      ),
-                    ],
+    return _ShopFeedbackListener(
+      child: BlocBuilder<ShopBloc, ShopState>(
+        builder: (context, state) => Scaffold(
+          backgroundColor: EcoColors.canvas,
+          body: SafeArea(
+            child: AnimatedSwitcher(
+              duration: disableAnimations
+                  ? Duration.zero
+                  : EcoTheme.motionDuration,
+              switchInCurve: EcoTheme.motionCurve,
+              child: switch (state) {
+                ShopLoading() => const _ShopSkeletonView(
+                  key: ValueKey('shop_load'),
+                ),
+                ShopFailure(:final error) => _ShopErrorView(
+                  key: const ValueKey('shop_err'),
+                  message: error.uiMessageRu,
+                  onRetry: () => context.read<ShopBloc>().add(
+                    const ShopCatalogRequested(),
                   ),
                 ),
-              ),
-              ShopLoaded() => _ShopLoadedBody(
-                key: const ValueKey('shop_ready'),
-                loaded: state,
-                searchController: _searchController,
-                onItemTap: (item) => unawaited(_openItemDetail(item)),
-              ),
-            },
+                ShopLoaded() => _ShopLoadedBody(
+                  key: const ValueKey('shop_ready'),
+                  loaded: state,
+                  searchController: _searchController,
+                  onItemTap: (item) => unawaited(_openItemDetail(item)),
+                ),
+              },
+            ),
           ),
         ),
       ),
@@ -242,7 +207,7 @@ final class _ShopScreenState() extends State<ShopScreen> {
   }
 }
 
-final class const _ShopLoadedBody({
+class const _ShopLoadedBody({
   required final ShopLoaded loaded,
   required final TextEditingController searchController,
   required final ValueChanged<ShopCatalogItem> onItemTap,
@@ -659,13 +624,13 @@ final class const _TicketCatalogCard({
                           )
                         else
                           SizedBox(
-                            height: 40,
+                            height: 48,
                             child: ElevatedButton(
                               onPressed: isOutOfStock ? null : onAdd,
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: EcoColors.inkPrimary,
                                 foregroundColor: EcoColors.surfacePrimary,
-                                minimumSize: const Size(48, 40),
+                                minimumSize: const Size(48, 48),
                                 padding: const .symmetric(horizontal: 10),
                                 shape: const RoundedRectangleBorder(
                                   borderRadius: .all(.circular(10)),
@@ -705,7 +670,7 @@ final class const _CompactTicketStepper({
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SizedBox(
-    height: 40,
+    height: 48,
     child: DecoratedBox(
       decoration: const BoxDecoration(
         color: EcoColors.surfaceMuted,
@@ -836,222 +801,228 @@ final class _CartScreenState() extends State<CartScreen> {
   @override
   Widget build(BuildContext context) {
     final stage = EcoStageTheme.stageOf(context);
-    return BlocBuilder<ShopBloc, ShopState>(
-      builder: (context, state) {
-        final bloc = context.read<ShopBloc>();
-        final loaded = state is ShopLoaded ? state : null;
-        final cart = loaded?.cart ?? const <CartLine>[];
-        final balance = loaded?.pointsBalance ?? 0;
-        final total = loaded?.cartTotalPoints ?? 0;
-        final deficit = total - balance;
-        final isCheckingOut = loaded?.isCheckingOut ?? false;
-        final hasOutOfStock = cart.any((line) {
-          final stock = line.item.stockQuantity;
-          return stock != null && (stock <= 0 || line.quantity > stock);
-        });
-        final canSubmit =
-            deficit <= 0 && !hasOutOfStock && !isCheckingOut && cart.isNotEmpty;
+    return _ShopFeedbackListener(
+      child: BlocBuilder<ShopBloc, ShopState>(
+        builder: (context, state) {
+          final bloc = context.read<ShopBloc>();
+          final loaded = state is ShopLoaded ? state : null;
+          final cart = loaded?.cart ?? const <CartLine>[];
+          final balance = loaded?.pointsBalance ?? 0;
+          final total = loaded?.cartTotalPoints ?? 0;
+          final deficit = total - balance;
+          final isCheckingOut = loaded?.isCheckingOut ?? false;
+          final hasOutOfStock = cart.any((line) {
+            final stock = line.item.stockQuantity;
+            return stock != null && (stock <= 0 || line.quantity > stock);
+          });
+          final canSubmit =
+              deficit <= 0 &&
+              !hasOutOfStock &&
+              !isCheckingOut &&
+              cart.isNotEmpty;
 
-        return Scaffold(
-          backgroundColor: EcoColors.canvas,
-          appBar: AppBar(
-            title: const Text('Корзина'),
-            actions: [
-              if (cart.isNotEmpty)
-                ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minWidth: 48,
-                    minHeight: 48,
-                  ),
-                  child: IconButton(
-                    onPressed: () => unawaited(_confirmClearCart(bloc)),
-                    tooltip: 'Очистить корзину',
-                    icon: const Icon(
-                      PhosphorIconsRegular.trash,
-                      color: EcoColors.inkPrimary,
+          return Scaffold(
+            backgroundColor: EcoColors.canvas,
+            appBar: AppBar(
+              title: const Text('Корзина'),
+              actions: [
+                if (cart.isNotEmpty)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    child: IconButton(
+                      onPressed: () => unawaited(_confirmClearCart(bloc)),
+                      tooltip: 'Очистить корзину',
+                      icon: const Icon(
+                        PhosphorIconsRegular.trash,
+                        color: EcoColors.inkPrimary,
+                      ),
                     ),
                   ),
-                ),
-            ],
-          ),
-          bottomNavigationBar: cart.isEmpty
-              ? null
-              : DecoratedBox(
-                  decoration: const BoxDecoration(
-                    color: EcoColors.surfacePrimary,
-                    border: Border(
-                      top: BorderSide(color: EcoColors.borderHairline),
+              ],
+            ),
+            bottomNavigationBar: cart.isEmpty
+                ? null
+                : DecoratedBox(
+                    decoration: const BoxDecoration(
+                      color: EcoColors.surfacePrimary,
+                      border: Border(
+                        top: BorderSide(color: EcoColors.borderHairline),
+                      ),
                     ),
-                  ),
-                  child: SafeArea(
-                    top: false,
-                    child: Padding(
-                      padding: const .fromLTRB(16, 12, 16, 16),
-                      child: Column(
-                        mainAxisSize: .min,
-                        crossAxisAlignment: .stretch,
-                        children: [
-                          Row(
-                            mainAxisAlignment: .spaceBetween,
-                            children: [
-                              const Text(
-                                'Ваш баланс',
-                                style: EcoTypography.body,
-                              ),
-                              EcoPointsText(
-                                amount: balance,
-                                glyphSize: 15,
-                                glyphColor: stage.primary,
-                                style: EcoTypography.bodyStrong,
-                              ),
-                            ],
-                          ),
-                          if (deficit > 0) ...[
-                            const SizedBox(height: 6),
+                    child: SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const .fromLTRB(16, 12, 16, 16),
+                        child: Column(
+                          mainAxisSize: .min,
+                          crossAxisAlignment: .stretch,
+                          children: [
                             Row(
+                              mainAxisAlignment: .spaceBetween,
                               children: [
-                                const Icon(
-                                  PhosphorIconsRegular.warningCircle,
-                                  size: 16,
-                                  color: EcoColors.error,
+                                const Text(
+                                  'Ваш баланс',
+                                  style: EcoTypography.body,
                                 ),
-                                const SizedBox(width: 6),
                                 EcoPointsText(
-                                  prefix: 'Нехватка ',
-                                  amount: deficit,
-                                  glyphSize: 14,
-                                  glyphColor: EcoColors.error,
-                                  style: EcoTypography.caption.copyWith(
-                                    color: EcoColors.error,
-                                    fontWeight: .w600,
-                                  ),
+                                  amount: balance,
+                                  glyphSize: 15,
+                                  glyphColor: stage.primary,
+                                  style: EcoTypography.bodyStrong,
                                 ),
                               ],
                             ),
-                          ],
-                          if (hasOutOfStock) ...[
-                            const SizedBox(height: 6),
-                            Text(
-                              'В корзине есть товары, которых нет в наличии',
-                              style: EcoTypography.caption.copyWith(
-                                color: EcoColors.error,
-                                fontWeight: .w600,
+                            if (deficit > 0) ...[
+                              const SizedBox(height: 6),
+                              Row(
+                                children: [
+                                  const Icon(
+                                    PhosphorIconsRegular.warningCircle,
+                                    size: 16,
+                                    color: EcoColors.error,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  EcoPointsText(
+                                    prefix: 'Нехватка ',
+                                    amount: deficit,
+                                    glyphSize: 14,
+                                    glyphColor: EcoColors.error,
+                                    style: EcoTypography.caption.copyWith(
+                                      color: EcoColors.error,
+                                      fontWeight: .w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                            if (hasOutOfStock) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                'В корзине есть товары, которых нет в наличии',
+                                style: EcoTypography.caption.copyWith(
+                                  color: EcoColors.error,
+                                  fontWeight: .w600,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 12),
+                            SizedBox(
+                              height: 52,
+                              child: ElevatedButton(
+                                onPressed: canSubmit
+                                    ? () => bloc.add(
+                                        const ShopCheckoutSubmitted(),
+                                      )
+                                    : null,
+                                child: isCheckingOut
+                                    ? const SizedBox(
+                                        width: 20,
+                                        height: 20,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: EcoColors.surfacePrimary,
+                                        ),
+                                      )
+                                    : Row(
+                                        mainAxisAlignment: .center,
+                                        children: [
+                                          Text(
+                                            'Оформить заказ · ${EcoFormatters.formatInt(total)}',
+                                            style: EcoTypography.bodyStrong
+                                                .copyWith(
+                                                  color: canSubmit
+                                                      ? EcoColors.surfacePrimary
+                                                      : EcoColors.inkTertiary,
+                                                ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          EcoPointGlyph(
+                                            size: 15,
+                                            color: canSubmit
+                                                ? EcoColors.surfacePrimary
+                                                : EcoColors.inkTertiary,
+                                          ),
+                                        ],
+                                      ),
                               ),
                             ),
                           ],
-                          const SizedBox(height: 12),
-                          SizedBox(
-                            height: 52,
-                            child: ElevatedButton(
-                              onPressed: canSubmit
-                                  ? () =>
-                                        bloc.add(const ShopCheckoutSubmitted())
-                                  : null,
-                              child: isCheckingOut
-                                  ? const SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: EcoColors.surfacePrimary,
-                                      ),
-                                    )
-                                  : Row(
-                                      mainAxisAlignment: .center,
-                                      children: [
-                                        Text(
-                                          'Оформить заказ · ${EcoFormatters.formatInt(total)}',
-                                          style: EcoTypography.bodyStrong
-                                              .copyWith(
-                                                color: canSubmit
-                                                    ? EcoColors.surfacePrimary
-                                                    : EcoColors.inkTertiary,
-                                              ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        EcoPointGlyph(
-                                          size: 15,
-                                          color: canSubmit
-                                              ? EcoColors.surfacePrimary
-                                              : EcoColors.inkTertiary,
-                                        ),
-                                      ],
-                                    ),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-          body: switch (state) {
-            ShopLoading() => const _ShopSkeletonView(),
-            ShopFailure(:final error) => Center(
-              child: Padding(
-                padding: const .all(24),
-                child: Column(
-                  mainAxisSize: .min,
-                  children: [
-                    Text(error.uiMessageRu, textAlign: .center),
-                    const SizedBox(height: 14),
-                    ElevatedButton(
-                      onPressed: () => bloc.add(const ShopCatalogRequested()),
-                      child: const Text('Повторить'),
-                    ),
-                  ],
+            body: switch (state) {
+              ShopLoading() => const _ShopSkeletonView(),
+              ShopFailure(:final error) => Center(
+                child: Padding(
+                  padding: const .all(24),
+                  child: Column(
+                    mainAxisSize: .min,
+                    children: [
+                      Text(error.uiMessageRu, textAlign: .center),
+                      const SizedBox(height: 14),
+                      ElevatedButton(
+                        onPressed: () => bloc.add(const ShopCatalogRequested()),
+                        child: const Text('Повторить'),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            ShopLoaded() =>
-              cart.isEmpty
-                  ? Center(
-                      child: Padding(
-                        padding: const .all(24),
-                        child: Column(
-                          mainAxisSize: .min,
-                          children: [
-                            const Icon(
-                              PhosphorIconsRegular.shoppingBag,
-                              size: 40,
-                              color: EcoColors.inkTertiary,
-                            ),
-                            const SizedBox(height: 12),
-                            const Text(
-                              'Корзина пуста',
-                              style: EcoTypography.sectionTitle,
-                            ),
-                            const SizedBox(height: 14),
-                            OutlinedButton(
-                              onPressed: () => context.go('/shop'),
-                              child: const Text('Вернуться в магазин'),
-                            ),
-                          ],
+              ShopLoaded() =>
+                cart.isEmpty
+                    ? Center(
+                        child: Padding(
+                          padding: const .all(24),
+                          child: Column(
+                            mainAxisSize: .min,
+                            children: [
+                              const Icon(
+                                PhosphorIconsRegular.shoppingBag,
+                                size: 40,
+                                color: EcoColors.inkTertiary,
+                              ),
+                              const SizedBox(height: 12),
+                              const Text(
+                                'Корзина пуста',
+                                style: EcoTypography.sectionTitle,
+                              ),
+                              const SizedBox(height: 14),
+                              OutlinedButton(
+                                onPressed: () => context.go('/shop'),
+                                child: const Text('Вернуться в магазин'),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                    )
-                  : ListView(
-                      padding: const .fromLTRB(16, 12, 16, 24),
-                      children: [
-                        EcoGroupedSection(
-                          children: [
-                            for (final line in cart)
-                              _CartLineRow(
-                                line: line,
-                                stage: stage,
-                                onQtyChanged: (nextQty) => bloc.add(
-                                  ShopCartQuantityChanged(
-                                    line.item.id,
-                                    nextQty,
+                      )
+                    : ListView(
+                        padding: const .fromLTRB(16, 12, 16, 24),
+                        children: [
+                          EcoGroupedSection(
+                            children: [
+                              for (final line in cart)
+                                _CartLineRow(
+                                  line: line,
+                                  stage: stage,
+                                  onQtyChanged: (nextQty) => bloc.add(
+                                    ShopCartQuantityChanged(
+                                      line.item.id,
+                                      nextQty,
+                                    ),
                                   ),
                                 ),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-          },
-        );
-      },
+                            ],
+                          ),
+                        ],
+                      ),
+            },
+          );
+        },
+      ),
     );
   }
 }
@@ -1136,8 +1107,8 @@ final class const _CartLineRow({
               children: [
                 ConstrainedBox(
                   constraints: const BoxConstraints(
-                    minWidth: 40,
-                    minHeight: 40,
+                    minWidth: 48,
+                    minHeight: 48,
                   ),
                   child: IconButton(
                     onPressed: () => onQtyChanged(line.quantity - 1),
@@ -1155,8 +1126,8 @@ final class const _CartLineRow({
                 ),
                 ConstrainedBox(
                   constraints: const BoxConstraints(
-                    minWidth: 40,
-                    minHeight: 40,
+                    minWidth: 48,
+                    minHeight: 48,
                   ),
                   child: IconButton(
                     onPressed: line.quantity < maxAvailable
@@ -1205,140 +1176,142 @@ final class _OrdersScreenScaffoldState() extends State<_OrdersScreenScaffold> {
   }
 
   @override
-  Widget build(BuildContext context) => BlocBuilder<ShopBloc, ShopState>(
-    builder: (context, state) {
-      final bloc = context.read<ShopBloc>();
-      final orders = state is ShopLoaded
-          ? state.orders
-          : const <ShopOrderDetail>[];
-      final catalogItems = state is ShopLoaded
-          ? state.catalog.items
-          : const <ShopCatalogItem>[];
-      final itemsById = <String, ShopCatalogItem>{
-        for (final item in catalogItems) item.id: item,
-      };
-      final lines =
-          [
-                for (final order in orders)
-                  for (final line in order.lineItems)
-                    (order: order, line: line),
-              ]
-              .where(
-                (pair) => widget.isQrTab
-                    ? pair.line.itemType == .partnerQr
-                    : pair.line.itemType != .partnerQr,
-              )
-              .toList();
+  Widget build(BuildContext context) => _ShopFeedbackListener(
+    child: BlocBuilder<ShopBloc, ShopState>(
+      builder: (context, state) {
+        final bloc = context.read<ShopBloc>();
+        final orders = state is ShopLoaded
+            ? state.orders
+            : const <ShopOrderDetail>[];
+        final catalogItems = state is ShopLoaded
+            ? state.catalog.items
+            : const <ShopCatalogItem>[];
+        final itemsById = <String, ShopCatalogItem>{
+          for (final item in catalogItems) item.id: item,
+        };
+        final lines =
+            [
+                  for (final order in orders)
+                    for (final line in order.lineItems)
+                      (order: order, line: line),
+                ]
+                .where(
+                  (pair) => widget.isQrTab
+                      ? pair.line.itemType == .partnerQr
+                      : pair.line.itemType == .partnerCoupon,
+                )
+                .toList();
 
-      return Scaffold(
-        backgroundColor: EcoColors.canvas,
-        appBar: AppBar(title: const Text('Мои заказы')),
-        body: SafeArea(
-          top: false,
-          child: Column(
-            children: [
-              Padding(
-                padding: const .fromLTRB(16, 8, 16, 8),
-                child: EcoSegmentedControl<bool>(
-                  options: const [
-                    EcoSegmentOption(value: true, label: 'QR-купоны'),
-                    EcoSegmentOption(value: false, label: 'Промокоды'),
-                  ],
-                  selected: widget.isQrTab,
-                  onChanged: (isQr) {
-                    if (isQr && !widget.isQrTab) {
-                      context.pushReplacement('/shop/orders/qr');
-                    } else if (!isQr && widget.isQrTab) {
-                      context.pushReplacement('/shop/orders/promo');
-                    }
-                  },
+        return Scaffold(
+          backgroundColor: EcoColors.canvas,
+          appBar: AppBar(title: const Text('Мои заказы')),
+          body: SafeArea(
+            top: false,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const .fromLTRB(16, 8, 16, 8),
+                  child: EcoSegmentedControl<bool>(
+                    options: const [
+                      EcoSegmentOption(value: true, label: 'QR-купоны'),
+                      EcoSegmentOption(value: false, label: 'Промокоды'),
+                    ],
+                    selected: widget.isQrTab,
+                    onChanged: (isQr) {
+                      if (isQr && !widget.isQrTab) {
+                        context.pushReplacement('/shop/orders/qr');
+                      } else if (!isQr && widget.isQrTab) {
+                        context.pushReplacement('/shop/orders/promo');
+                      }
+                    },
+                  ),
                 ),
-              ),
-              Expanded(
-                child: switch (state) {
-                  ShopLoading() => const _ShopSkeletonView(),
-                  ShopFailure(:final error) => Center(
-                    child: Padding(
-                      padding: const .all(24),
-                      child: Column(
-                        mainAxisSize: .min,
-                        children: [
-                          Text(error.uiMessageRu, textAlign: .center),
-                          const SizedBox(height: 14),
-                          ElevatedButton(
-                            onPressed: () =>
-                                bloc.add(const ShopCatalogRequested()),
-                            child: const Text('Повторить'),
-                          ),
-                        ],
+                Expanded(
+                  child: switch (state) {
+                    ShopLoading() => const _ShopSkeletonView(),
+                    ShopFailure(:final error) => Center(
+                      child: Padding(
+                        padding: const .all(24),
+                        child: Column(
+                          mainAxisSize: .min,
+                          children: [
+                            Text(error.uiMessageRu, textAlign: .center),
+                            const SizedBox(height: 14),
+                            ElevatedButton(
+                              onPressed: () =>
+                                  bloc.add(const ShopCatalogRequested()),
+                              child: const Text('Повторить'),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  ShopLoaded() =>
-                    lines.isEmpty
-                        ? Center(
-                            child: Padding(
-                              padding: const .all(24),
-                              child: Column(
-                                mainAxisSize: .min,
-                                children: [
-                                  Icon(
-                                    widget.isQrTab
-                                        ? PhosphorIconsRegular.qrCode
-                                        : PhosphorIconsRegular.tag,
-                                    size: 40,
-                                    color: EcoColors.inkTertiary,
-                                  ),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    widget.isQrTab
-                                        ? 'У вас пока нет QR-купонов'
-                                        : 'У вас пока нет промокодов',
-                                    style: EcoTypography.sectionTitle,
-                                    textAlign: .center,
-                                  ),
-                                  const SizedBox(height: 6),
-                                  const Text(
-                                    'Обменяйте эко-баллы на скидки и бонусы от партнёров в магазине.',
-                                    style: EcoTypography.caption,
-                                    textAlign: .center,
-                                  ),
-                                  const SizedBox(height: 14),
-                                  ElevatedButton(
-                                    onPressed: () => context.go('/shop'),
-                                    child: const Text('Перейти в магазин'),
-                                  ),
-                                ],
+                    ShopLoaded() =>
+                      lines.isEmpty
+                          ? Center(
+                              child: Padding(
+                                padding: const .all(24),
+                                child: Column(
+                                  mainAxisSize: .min,
+                                  children: [
+                                    Icon(
+                                      widget.isQrTab
+                                          ? PhosphorIconsRegular.qrCode
+                                          : PhosphorIconsRegular.tag,
+                                      size: 40,
+                                      color: EcoColors.inkTertiary,
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      widget.isQrTab
+                                          ? 'У вас пока нет QR-купонов'
+                                          : 'У вас пока нет промокодов',
+                                      style: EcoTypography.sectionTitle,
+                                      textAlign: .center,
+                                    ),
+                                    const SizedBox(height: 6),
+                                    const Text(
+                                      'Обменяйте эко-баллы на скидки и бонусы от партнёров в магазине.',
+                                      style: EcoTypography.caption,
+                                      textAlign: .center,
+                                    ),
+                                    const SizedBox(height: 14),
+                                    ElevatedButton(
+                                      onPressed: () => context.go('/shop'),
+                                      child: const Text('Перейти в магазин'),
+                                    ),
+                                  ],
+                                ),
                               ),
+                            )
+                          : ListView.separated(
+                              padding: const .fromLTRB(16, 8, 16, 24),
+                              itemCount: lines.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(height: 12),
+                              itemBuilder: (_, idx) {
+                                final entry = lines[idx];
+                                final catalogMatch =
+                                    itemsById[entry.line.shopItemId];
+                                final partnerName =
+                                    catalogMatch?.partner?.name ??
+                                    entry.line.itemType.labelRu;
+                                return _OrderTicketCard(
+                                  isQrTab: widget.isQrTab,
+                                  order: entry.order,
+                                  line: entry.line,
+                                  partnerName: partnerName,
+                                );
+                              },
                             ),
-                          )
-                        : ListView.separated(
-                            padding: const .fromLTRB(16, 8, 16, 24),
-                            itemCount: lines.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(height: 12),
-                            itemBuilder: (_, idx) {
-                              final entry = lines[idx];
-                              final catalogMatch =
-                                  itemsById[entry.line.shopItemId];
-                              final partnerName =
-                                  catalogMatch?.partner?.name ??
-                                  entry.line.itemType.labelRu;
-                              return _OrderTicketCard(
-                                isQrTab: widget.isQrTab,
-                                order: entry.order,
-                                line: entry.line,
-                                partnerName: partnerName,
-                              );
-                            },
-                          ),
-                },
-              ),
-            ],
+                  },
+                ),
+              ],
+            ),
           ),
-        ),
-      );
-    },
+        );
+      },
+    ),
   );
 }
 
@@ -1546,153 +1519,227 @@ final class _PointLedgerScreenState() extends State<PointLedgerScreen> {
   @override
   Widget build(BuildContext context) {
     final stage = EcoStageTheme.stageOf(context);
-    return BlocBuilder<ShopBloc, ShopState>(
-      builder: (context, state) {
-        final loaded = state is ShopLoaded ? state : null;
-        final ledger = loaded?.ledger;
-        final balance = ledger?.pointsBalance ?? loaded?.pointsBalance ?? 0;
-        final groups = ledger == null
-            ? const <({String dateLabel, List<PointLedgerItem> items})>[]
-            : _groupByDate(ledger.items);
+    return _ShopFeedbackListener(
+      child: BlocBuilder<ShopBloc, ShopState>(
+        builder: (context, state) {
+          final loaded = state is ShopLoaded ? state : null;
+          final ledger = loaded?.ledger;
+          final failureError = switch (state) {
+            ShopFailure(:final error) => error,
+            ShopLoaded(:final ledgerError) when ledger == null => ledgerError,
+            ShopLoading() || ShopLoaded() => null,
+          };
+          final balance = ledger?.pointsBalance ?? loaded?.pointsBalance ?? 0;
+          final groups = ledger == null
+              ? const <({String dateLabel, List<PointLedgerItem> items})>[]
+              : _groupByDate(ledger.items);
 
-        return Scaffold(
-          backgroundColor: EcoColors.canvas,
-          appBar: AppBar(title: const Text('История эко-баллов')),
-          body: SafeArea(
-            top: false,
-            child: ledger == null
-                ? const _ShopSkeletonView()
-                : ListView(
-                    padding: const .fromLTRB(16, 12, 16, 24),
-                    children: [
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: stage.softTint,
-                          borderRadius: const .all(.circular(16)),
-                        ),
-                        child: Padding(
-                          padding: const .all(16),
-                          child: Column(
-                            crossAxisAlignment: .start,
-                            children: [
-                              Text(
-                                'Текущий баланс',
-                                style: EcoTypography.caption.copyWith(
-                                  color: stage.primary,
-                                  fontWeight: .w600,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              EcoPointsText(
-                                amount: balance,
-                                glyphSize: 22,
-                                glyphColor: stage.primary,
-                                style: EcoTypography.displayHero,
-                              ),
-                            ],
-                          ),
-                        ),
+          return Scaffold(
+            backgroundColor: EcoColors.canvas,
+            appBar: AppBar(title: const Text('История эко-баллов')),
+            body: SafeArea(
+              top: false,
+              child: switch ((ledger, failureError)) {
+                (null, final err?) => _ShopErrorView(
+                  message: err.uiMessageRu,
+                  onRetry: () {
+                    final bloc = context.read<ShopBloc>();
+                    if (bloc.state is ShopLoaded) {
+                      bloc.add(const ShopLedgerRequested());
+                    } else {
+                      bloc.add(const ShopCatalogRequested());
+                    }
+                  },
+                ),
+                (null, null) => const _ShopSkeletonView(),
+                (final _?, _) => ListView(
+                  padding: const .fromLTRB(16, 12, 16, 24),
+                  children: [
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: stage.softTint,
+                        borderRadius: const .all(.circular(16)),
                       ),
-                      const SizedBox(height: 12),
-                      EcoSegmentedControl<_LedgerFilter>(
-                        options: const [
-                          EcoSegmentOption(
-                            value: _LedgerFilter.all,
-                            label: 'Все',
-                          ),
-                          EcoSegmentOption(
-                            value: _LedgerFilter.credits,
-                            label: 'Начисления',
-                          ),
-                          EcoSegmentOption(
-                            value: _LedgerFilter.debits,
-                            label: 'Списания',
-                          ),
-                        ],
-                        selected: _filter,
-                        onChanged: (next) => setState(() => _filter = next),
-                      ),
-                      const SizedBox(height: 16),
-                      if (groups.isEmpty)
-                        const Padding(
-                          padding: .symmetric(vertical: 32),
-                          child: Center(
-                            child: Text(
-                              'Операций в этой категории пока нет',
-                              style: EcoTypography.body,
-                            ),
-                          ),
-                        )
-                      else
-                        for (final group in groups) ...[
-                          Padding(
-                            padding: const .only(left: 4, bottom: 8),
-                            child: Text(
-                              group.dateLabel,
+                      child: Padding(
+                        padding: const .all(16),
+                        child: Column(
+                          crossAxisAlignment: .start,
+                          children: [
+                            Text(
+                              'Текущий баланс',
                               style: EcoTypography.caption.copyWith(
+                                color: stage.primary,
                                 fontWeight: .w600,
                               ),
                             ),
+                            const SizedBox(height: 4),
+                            EcoPointsText(
+                              amount: balance,
+                              glyphSize: 22,
+                              glyphColor: stage.primary,
+                              style: EcoTypography.displayHero,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    EcoSegmentedControl<_LedgerFilter>(
+                      options: const [
+                        EcoSegmentOption(
+                          value: _LedgerFilter.all,
+                          label: 'Все',
+                        ),
+                        EcoSegmentOption(
+                          value: _LedgerFilter.credits,
+                          label: 'Начисления',
+                        ),
+                        EcoSegmentOption(
+                          value: _LedgerFilter.debits,
+                          label: 'Списания',
+                        ),
+                      ],
+                      selected: _filter,
+                      onChanged: (next) => setState(() => _filter = next),
+                    ),
+                    const SizedBox(height: 16),
+                    if (groups.isEmpty)
+                      const Padding(
+                        padding: .symmetric(vertical: 32),
+                        child: Center(
+                          child: Text(
+                            'Операций в этой категории пока нет',
+                            style: EcoTypography.body,
                           ),
-                          EcoGroupedSection(
-                            children: [
-                              for (final item in group.items)
-                                Padding(
-                                  padding: const .symmetric(
-                                    horizontal: 16,
-                                    vertical: 12,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment: .start,
-                                          children: [
-                                            Text(
-                                              _formatLedgerDescription(
-                                                item.description,
-                                              ),
-                                              style: EcoTypography.bodyStrong,
-                                            ),
-                                            const SizedBox(height: 2),
-                                            Text(
-                                              EcoFormatters.formatRuTime(
-                                                item.createdAt,
-                                              ),
-                                              style: EcoTypography.caption,
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      EcoPointsText(
-                                        amount: item.pointsDelta,
-                                        signed: true,
-                                        glyphSize: 14,
-                                        glyphColor: item.pointsDelta > 0
-                                            ? stage.primary
-                                            : EcoColors.inkPrimary,
-                                        style: EcoTypography.sectionTitle
-                                            .copyWith(
-                                              color: item.pointsDelta > 0
-                                                  ? stage.primary
-                                                  : EcoColors.inkPrimary,
-                                            ),
-                                      ),
-                                    ],
-                                  ),
+                        ),
+                      )
+                    else
+                      for (final group in groups) ...[
+                        Padding(
+                          padding: const .only(left: 4, bottom: 8),
+                          child: Text(
+                            group.dateLabel,
+                            style: EcoTypography.caption.copyWith(
+                              fontWeight: .w600,
+                            ),
+                          ),
+                        ),
+                        EcoGroupedSection(
+                          children: [
+                            for (final item in group.items)
+                              Padding(
+                                padding: const .symmetric(
+                                  horizontal: 16,
+                                  vertical: 12,
                                 ),
-                            ],
-                          ),
-                          const SizedBox(height: 14),
-                        ],
-                    ],
-                  ),
-          ),
-        );
-      },
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: .start,
+                                        children: [
+                                          Text(
+                                            _formatLedgerDescription(
+                                              item.description,
+                                            ),
+                                            style: EcoTypography.bodyStrong,
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            EcoFormatters.formatRuTime(
+                                              item.createdAt,
+                                            ),
+                                            style: EcoTypography.caption,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    EcoPointsText(
+                                      amount: item.pointsDelta,
+                                      signed: true,
+                                      glyphSize: 14,
+                                      glyphColor: item.pointsDelta > 0
+                                          ? stage.primary
+                                          : EcoColors.inkPrimary,
+                                      style: EcoTypography.sectionTitle
+                                          .copyWith(
+                                            color: item.pointsDelta > 0
+                                                ? stage.primary
+                                                : EcoColors.inkPrimary,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+                  ],
+                ),
+              },
+            ),
+          );
+        },
+      ),
     );
   }
+}
+
+final class const _ShopFeedbackListener({required final Widget child})
+    extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => BlocListener<ShopBloc, ShopState>(
+    listenWhen: (prev, curr) {
+      if (curr is! ShopLoaded) return false;
+      if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+      if (prev is! ShopLoaded) {
+        return curr.bannerError != null || curr.feedbackMessage != null;
+      }
+      return prev.bannerError != curr.bannerError ||
+          prev.feedbackMessage != curr.feedbackMessage;
+    },
+    listener: (context, state) {
+      if (state case final ShopLoaded loaded) {
+        if (loaded.bannerError case final err?) {
+          EcoErrorBannerPresenter.show(context, err);
+          context.read<ShopBloc>().add(const ShopFeedbackCleared());
+        } else if (loaded.feedbackMessage case final msg?) {
+          EcoTopBannerOverlay.instance.showMessage(msg);
+          context.read<ShopBloc>().add(const ShopFeedbackCleared());
+        }
+      }
+    },
+    child: child,
+  );
+}
+
+final class const _ShopErrorView({
+  required final String message,
+  required final VoidCallback onRetry,
+  super.key,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Padding(
+      padding: const .all(24),
+      child: Column(
+        mainAxisSize: .min,
+        children: [
+          const Icon(
+            PhosphorIconsRegular.warningCircle,
+            size: 40,
+            color: EcoColors.error,
+          ),
+          const SizedBox(height: 12),
+          Text(message, textAlign: .center),
+          const SizedBox(height: 14),
+          ElevatedButton(onPressed: onRetry, child: const Text('Повторить')),
+        ],
+      ),
+    ),
+  );
 }
 
 final class const _ShopSkeletonView({super.key}) extends StatelessWidget {

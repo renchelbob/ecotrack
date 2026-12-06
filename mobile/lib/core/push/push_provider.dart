@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 final class const PushMessagePayload({
   required final String title,
   required final String body,
@@ -8,6 +10,9 @@ final class const PushMessagePayload({
 });
 
 abstract interface class const PushProvider() {
+  static String get defaultPlatform =>
+      defaultTargetPlatform == .iOS ? 'fcm_ios' : 'fcm_android';
+
   Future<void> initialize();
 
   Future<String?> getDevicePushToken();
@@ -20,7 +25,7 @@ abstract interface class const PushProvider() {
 
   Future<void> registerCurrentToken({
     required String deviceId,
-    String platform = 'fcm_android',
+    String? platform,
   });
 
   Future<void> unregisterCurrentToken();

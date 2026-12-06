@@ -104,11 +104,10 @@ final class StatsSqliteDao([SqliteDatabase? db]) {
     final rows = await db.query(
       'cached_weekly_stats_snapshot',
       orderBy: 'updated_at_ms DESC',
-      limit: 1,
+      limit: 6,
     );
 
-    if (rows.isNotEmpty) {
-      final row = rows.first;
+    for (final row in rows) {
       final updatedAtMs = (row['updated_at_ms'] as num?)?.toInt() ?? 0;
       final decoded = _decodeMap(row['daily_breakdown_json'] as String?);
       if (decoded != null) {

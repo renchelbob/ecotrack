@@ -30,10 +30,10 @@ const String _defaultCartoApiKey = String.fromEnvironment('CARTO_API_KEY');
 const String _envMapTileUrlTemplate = String.fromEnvironment(
   'MAP_TILE_URL_TEMPLATE',
 );
+const String _baseOpenFreeMapUrl =
+    'https://tiles.openfreemap.org/planet/{z}/{x}/{y}.png';
 const String _baseCartoLightUrl =
     'https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png';
-const String _baseCartoVoyagerUrl =
-    'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png';
 
 String _resolveCartoTileUrl(String template, String apiKey) {
   if (apiKey.isEmpty || template.contains('key=')) {
@@ -51,11 +51,11 @@ String _resolveCartoTileUrl(String template, String apiKey) {
 final String _defaultMapTileUrlTemplate = _resolveCartoTileUrl(
   _envMapTileUrlTemplate.isNotEmpty
       ? _envMapTileUrlTemplate
-      : _baseCartoLightUrl,
+      : _baseOpenFreeMapUrl,
   _defaultCartoApiKey,
 );
 final String _fallbackMapTileUrlTemplate = _resolveCartoTileUrl(
-  _baseCartoVoyagerUrl,
+  _baseCartoLightUrl,
   _defaultCartoApiKey,
 );
 const String _mapTileUserAgent = 'EcoTrackMobile/1.0 (https://ecotrack.ru)';
@@ -167,7 +167,9 @@ final class _MapActivityScreenState() extends State<MapActivityScreen> {
   void didUpdateWidget(covariant MapActivityScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     final bloc = context.read<MapActivityBloc>();
-    if (oldWidget.initialMode != widget.initialMode) {
+    if (oldWidget.initialMode != widget.initialMode ||
+        (widget.navigationNonce != null &&
+            oldWidget.navigationNonce != widget.navigationNonce)) {
       bloc.add(MapModeToggled(widget.initialMode));
     }
     final nextDate = widget.initialDateIso;
@@ -685,7 +687,7 @@ final class const _MapViewportStack({
                 tileProvider: CachedTileProvider(
                   store: tileCacheStore,
                   headers: <String, String>{'User-Agent': _mapTileUserAgent},
-                  maxStale: const Duration(days: 30),
+                  maxStale: const Duration(days: 14),
                 ),
               ),
               if (ready.mode == .myRoutes) ...[
@@ -729,10 +731,18 @@ final class const _MapViewportStack({
                     ),
                   ],
                 ),
-              RichAttributionWidget(
-                attributions: [
-                  TextSourceAttribution(ready.wasteView.attributionBannerRu),
-                ],
+              Padding(
+                padding: EdgeInsets.only(
+                  left: 8,
+                  right: 8,
+                  bottom: 72 + MediaQuery.paddingOf(context).bottom,
+                ),
+                child: RichAttributionWidget(
+                  alignment: AttributionAlignment.bottomLeft,
+                  attributions: [
+                    TextSourceAttribution(ready.wasteView.attributionBannerRu),
+                  ],
+                ),
               ),
             ],
           ),
@@ -1001,9 +1011,10 @@ final class const _RoutesPolylineLayer({
     final stage = EcoStageTheme.stageOf(context);
     for (var i = 0; i < currentDetail.allocations.length; i++) {
       final alloc = currentDetail.allocations[i];
-      final coords = alloc.coordinates
+      final rawCoords = alloc.coordinates
           .map((c) => LatLng(c.lat, c.lon))
           .toList();
+      final coords = _simplifyLargeCoords(rawCoords);
       if (coords.length >= 2) {
         polylines.add(
           Polyline<int>(
@@ -1020,10 +1031,11 @@ final class const _RoutesPolylineLayer({
     final selection = selectedSegment;
     if (selection != null) {
       final pts = currentDetail.trackPoints;
-      final selectedCoords = <LatLng>[
+      final rawSelected = <LatLng>[
         for (var k = selection.startIdx; k <= selection.endIdx; k++)
           LatLng(pts[k].lat, pts[k].lon),
       ];
+      final selectedCoords = _simplifyLargeCoords(rawSelected);
       if (selectedCoords.length >= 2) {
         polylines.add(
           Polyline<int>(
@@ -1036,6 +1048,9 @@ final class const _RoutesPolylineLayer({
     }
     return PolylineLayer<int>(polylines: polylines, hitNotifier: hitNotifier);
   }
+
+  static List<LatLng> _simplifyLargeCoords(List<LatLng> coords) =>
+      coords.length > 2000 ? PolylineSimplifier.simplifyRdp(coords) : coords;
 }
 
 final class const _RoutesBadgesMarkerLayer({
@@ -1273,7 +1288,7 @@ final class const _WasteClusterMapLayer({
             width: 48,
             height: 48,
             child: _WastePinMarker(
-              isUnverified: pt.status == .unverified || pt.trustScore < 25.0,
+              isUnverified: pt.status == .unverified || pt.trustScore < 50.0,
               isInactive:
                   pt.status == .temporarilyClosed || pt.status == .removed,
               onTap: () => context.read<MapActivityBloc>().add(
@@ -1295,27 +1310,24 @@ final class const _WasteClusterMapLayer({
         showPolygon: false,
         markerChildBehavior: true,
         markers: markers,
-        builder: (context, clusterMarkers) {
-          final stage = EcoStageTheme.stageOf(context);
-          return DecoratedBox(
-            decoration: BoxDecoration(
-              color: stage.primary,
-              shape: .circle,
-              border: const .fromBorderSide(
-                BorderSide(color: EcoColors.surfacePrimary, width: 2),
+        builder: (context, clusterMarkers) => DecoratedBox(
+          decoration: const BoxDecoration(
+            color: EcoColors.inkPrimary,
+            shape: .circle,
+            border: .fromBorderSide(
+              BorderSide(color: EcoColors.surfacePrimary, width: 2),
+            ),
+          ),
+          child: Center(
+            child: Text(
+              EcoFormatters.formatInt(clusterMarkers.length),
+              style: EcoTypography.labelSmall.copyWith(
+                color: EcoColors.surfacePrimary,
+                fontWeight: .w700,
               ),
             ),
-            child: Center(
-              child: Text(
-                EcoFormatters.formatInt(clusterMarkers.length),
-                style: EcoTypography.labelSmall.copyWith(
-                  color: EcoColors.surfacePrimary,
-                  fontWeight: .w700,
-                ),
-              ),
-            ),
-          );
-        },
+          ),
+        ),
       ),
     );
   }
@@ -1928,7 +1940,7 @@ final class _TransportAllocationBottomSheetState()
                 max: (pts.length - 1).toDouble(),
                 divisions: pts.length - 1,
                 activeColor: stage.primary,
-                inactiveColor: EcoColors.inkTertiary.withValues(alpha: 0.45),
+                inactiveColor: EcoColors.inkTertiary,
                 labels: RangeLabels('$start', '$end'),
                 semanticFormatterCallback: (v) => 'Точка ${v.round()}',
                 onChanged: _onRangeChanged,
@@ -2137,7 +2149,7 @@ final class const _WastePointDetailSheet({
     final verifiedLabel = _formatVerifiedLabel(point.lastVerifiedAt);
     final operatorText = point.operatorName?.trim();
     final hoursText = point.openingHours?.trim();
-    final isUnverified = point.status == .unverified || point.trustScore < 25.0;
+    final isUnverified = point.status == .unverified || point.trustScore < 50.0;
     final isVerifiedActive =
         point.status == .active && point.trustScore >= 50.0;
 
@@ -2293,6 +2305,13 @@ final class const _WastePointDetailSheet({
                             ]
                             .map(
                               (reportType) => ActionChip(
+                                avatar: Icon(
+                                  _reportChipIcon(reportType),
+                                  size: 16,
+                                  color: reportType == .confirmWorking
+                                      ? stage.primary
+                                      : EcoColors.inkSecondary,
+                                ),
                                 label: reportType == .confirmWorking
                                     ? Row(
                                         mainAxisSize: .min,
@@ -2331,6 +2350,15 @@ final class const _WastePointDetailSheet({
       ),
     );
   }
+
+  static IconData _reportChipIcon(ReportType type) => switch (type) {
+    .confirmWorking => PhosphorIconsRegular.checkCircle,
+    .overflowing => PhosphorIconsRegular.warning,
+    .missingBin => PhosphorIconsRegular.prohibit,
+    .wrongFractions => PhosphorIconsRegular.warningCircle,
+    .inaccessible => PhosphorIconsRegular.lockSimple,
+    .photoUpdate => PhosphorIconsRegular.camera,
+  };
 }
 
 final class const _SuggestWastePointSheet({

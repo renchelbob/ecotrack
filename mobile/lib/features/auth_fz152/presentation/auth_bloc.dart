@@ -148,11 +148,14 @@ final class AuthBloc(
     Emitter<AuthState> emit,
   ) async {
     await _waitForActiveCleanup();
+    if (isClosed || emit.isDone) return;
     final result = await _authRepo.restoreSession();
+    if (isClosed || emit.isDone) return;
     switch (result) {
       case Ok(value: final session):
         if (session == null) {
           final seen = await _authRepo.hasCompletedOnboarding();
+          if (isClosed || emit.isDone) return;
           emit(
             seen ? const AuthUnauthenticated() : const AuthOnboardingRequired(),
           );
@@ -167,6 +170,7 @@ final class AuthBloc(
       case Err(:final error):
         if (error.clientAction == ClientErrorAction.forceLogout) {
           await _clearLocalSessionOnly();
+          if (isClosed || emit.isDone) return;
           emit(const AuthUnauthenticated());
         } else {
           emit(AuthError(error));
@@ -179,6 +183,7 @@ final class AuthBloc(
     Emitter<AuthState> emit,
   ) async {
     await _authRepo.markOnboardingStepSeen();
+    if (isClosed || emit.isDone) return;
     if (state is AuthOnboardingRequired) {
       emit(const AuthUnauthenticated());
     }
@@ -189,11 +194,13 @@ final class AuthBloc(
     Emitter<AuthState> emit,
   ) async {
     await _waitForActiveCleanup();
+    if (isClosed || emit.isDone) return;
     emit(AuthAuthenticating(event.provider));
     final result = await _authRepo.signInWithOAuth(
       provider: event.provider,
       consentScope: event.consentScope,
     );
+    if (isClosed || emit.isDone) return;
     switch (result) {
       case Ok(value: final session):
         final banner = session.isForeignProviderLabMode
@@ -240,6 +247,7 @@ final class AuthBloc(
     }
 
     final result = await _authRepo.submitGoogleFormalPhone(event.phoneE164);
+    if (isClosed || emit.isDone) return;
     switch (result) {
       case Ok(value: final updated):
         await _emitResolvedUser(
@@ -251,6 +259,7 @@ final class AuthBloc(
       case Err(:final error):
         if (error.clientAction == ClientErrorAction.forceLogout) {
           await _clearLocalSessionOnly();
+          if (isClosed || emit.isDone) return;
           emit(const AuthUnauthenticated());
           return;
         }
@@ -298,9 +307,11 @@ final class AuthBloc(
       action: event.action,
       scope: event.scope,
     );
+    if (isClosed || emit.isDone) return;
     switch (consentResult) {
       case Ok():
         final profileRes = await _profileRepo.getProfile(forceRefresh: true);
+        if (isClosed || emit.isDone) return;
         switch (profileRes) {
           case Ok(value: final refreshed):
             await _emitResolvedUser(
@@ -314,6 +325,7 @@ final class AuthBloc(
           case Err(:final error):
             if (error.clientAction == ClientErrorAction.forceLogout) {
               await _clearLocalSessionOnly();
+              if (isClosed || emit.isDone) return;
               emit(const AuthUnauthenticated());
               return;
             }
@@ -332,6 +344,7 @@ final class AuthBloc(
       case Err(:final error):
         if (error.clientAction == ClientErrorAction.forceLogout) {
           await _clearLocalSessionOnly();
+          if (isClosed || emit.isDone) return;
           emit(const AuthUnauthenticated());
           return;
         }
@@ -352,6 +365,7 @@ final class AuthBloc(
     await _runDedupedCleanup(() async {
       await onSessionCleared?.call();
       await _authRepo.logout();
+      if (isClosed || emit.isDone) return;
       emit(const AuthUnauthenticated());
     });
   }
@@ -370,6 +384,7 @@ final class AuthBloc(
     }
     await _runDedupedCleanup(() async {
       await _clearLocalSessionOnlyInternal();
+      if (isClosed || emit.isDone) return;
       emit(const AuthUnauthenticated());
     });
   }
@@ -445,6 +460,7 @@ final class AuthBloc(
     }
     await _runDedupedCleanup(() async {
       await onSessionCleared?.call();
+      if (isClosed || emit.isDone) return;
       emit(const AuthUnauthenticated());
     });
   }
@@ -457,11 +473,13 @@ final class AuthBloc(
   }) async {
     if (!profile.is152fzConsentActive) {
       await onSessionPaused?.call();
+      if (isClosed || emit.isDone) return;
       emit(AuthConsentResolutionRequired(profile, true));
       return;
     }
     if (profile.requiresFormalPhone) {
       await onSessionPaused?.call();
+      if (isClosed || emit.isDone) return;
       emit(
         AuthGooglePhoneRequired(
           profile,
@@ -470,7 +488,20 @@ final class AuthBloc(
       );
       return;
     }
-    await onSessionActivated?.call();
+    final previousAuthenticatedUserId = switch (state) {
+      AuthAuthenticated(:final profile) => profile.id,
+      AuthInitial() ||
+      AuthOnboardingRequired() ||
+      AuthUnauthenticated() ||
+      AuthAuthenticating() ||
+      AuthGooglePhoneRequired() ||
+      AuthConsentResolutionRequired() ||
+      AuthError() => null,
+    };
+    if (previousAuthenticatedUserId != profile.id) {
+      await onSessionActivated?.call();
+      if (isClosed || emit.isDone) return;
+    }
     emit(AuthAuthenticated(profile, isForeignLabMode, warningBanner));
   }
 

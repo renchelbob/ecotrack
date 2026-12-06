@@ -450,6 +450,7 @@ final class _BenchmarkMapRepo(final SqliteDatabase _db)
     required double maxLon,
     required int zoom,
     List<WasteFractionCode> fractions = const [],
+    bool? includeUnverified,
   }) async {
     final rows = await _db.database.query(
       'cached_waste_points',

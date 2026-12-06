@@ -176,11 +176,54 @@ final class SqliteDatabase._() {
     if (existingNames.contains('local_transport_catalog')) {
       await _seedTransportCatalog(db);
     }
+    await _pruneStaleSyncedRows(db, existingTables: existingNames);
   }
 
   Future<void> _onOpen(Database db) async {
     await _resetInFlightOutboxRows(db);
     await _seedTransportCatalog(db);
+    await _pruneStaleSyncedRows(db);
+  }
+
+  Future<void> _pruneStaleSyncedRows(
+    Database db, {
+    Set<String>? existingTables,
+  }) async {
+    final now = DateTime.now();
+    final nowMs = now.millisecondsSinceEpoch;
+    bool hasTable(String name) =>
+        existingTables == null || existingTables.contains(name);
+
+    await db.transaction((txn) async {
+      if (hasTable('pending_waste_point_reports')) {
+        const dayMs = Duration.millisecondsPerDay;
+        await txn.delete(
+          'pending_waste_point_reports',
+          where: "sync_status = 'synced' AND created_at_ms < ?",
+          whereArgs: <Object?>[nowMs - dayMs],
+        );
+      }
+      if (hasTable('local_gps_track_points')) {
+        const weekMs = 7 * Duration.millisecondsPerDay;
+        await txn.delete(
+          'local_gps_track_points',
+          where: "sync_status = 'synced' AND recorded_at_ms < ?",
+          whereArgs: <Object?>[nowMs - weekMs],
+        );
+      }
+      if (hasTable('local_daily_step_summaries')) {
+        final cutoffDate = now.subtract(const Duration(days: 90));
+        final cutoffIso =
+            '${cutoffDate.year.toString().padLeft(4, '0')}-'
+            '${cutoffDate.month.toString().padLeft(2, '0')}-'
+            '${cutoffDate.day.toString().padLeft(2, '0')}';
+        await txn.delete(
+          'local_daily_step_summaries',
+          where: "sync_status = 'synced' AND activity_date < ?",
+          whereArgs: <Object?>[cutoffIso],
+        );
+      }
+    });
   }
 
   Future<void> _resetInFlightOutboxRows(Database db) =>

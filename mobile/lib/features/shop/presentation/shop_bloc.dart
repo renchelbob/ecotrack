@@ -46,6 +46,7 @@ final class const ShopLoaded({
   required final ShopCatalogResponse catalog,
   required final List<ShopOrderDetail> orders,
   final PointLedgerListResponse? ledger,
+  final AppError? ledgerError,
   final List<CartLine> cart = const [],
   final int pointsBalance = 0,
   final String selectedCategory = 'Все',
@@ -83,6 +84,8 @@ final class const ShopLoaded({
     ShopCatalogResponse? catalog,
     List<ShopOrderDetail>? orders,
     PointLedgerListResponse? ledger,
+    AppError? ledgerError,
+    bool clearLedgerError = false,
     List<CartLine>? cart,
     int? pointsBalance,
     String? selectedCategory,
@@ -95,6 +98,7 @@ final class const ShopLoaded({
     catalog: catalog ?? this.catalog,
     orders: orders ?? this.orders,
     ledger: ledger ?? this.ledger,
+    ledgerError: clearLedgerError ? null : (ledgerError ?? this.ledgerError),
     cart: cart ?? this.cart,
     pointsBalance: pointsBalance ?? this.pointsBalance,
     selectedCategory: selectedCategory ?? this.selectedCategory,
@@ -164,6 +168,8 @@ final class ShopBloc(
               catalog: value,
               orders: ordersRes.valueOrNull?.orders,
               ledger: ledgerRes.valueOrNull,
+              ledgerError: ledgerRes.errorOrNull,
+              clearLedgerError: ledgerRes.isOk,
               cart: _reconcileCartWithCatalog(
                 loaded.cart,
                 value.items,
@@ -180,6 +186,7 @@ final class ShopBloc(
               catalog: value,
               orders: ordersRes.valueOrNull?.orders ?? const [],
               ledger: ledgerRes.valueOrNull,
+              ledgerError: ledgerRes.errorOrNull,
               pointsBalance: balance ?? 0,
               bannerError: ordersRes.errorOrNull,
             ),
@@ -433,16 +440,24 @@ final class ShopBloc(
     ShopLedgerRequested event,
     Emitter<ShopState> emit,
   ) async {
+    final current = state;
+    if (current is ShopLoaded && current.ledgerError != null) {
+      emit(current.copyWith(clearLedgerError: true));
+    }
     final ledgerRes = await _shopRepo.getPointLedger();
     if (isClosed) return;
     if (state case final ShopLoaded loaded) {
       switch (ledgerRes) {
         case Ok(:final value):
           emit(
-            loaded.copyWith(ledger: value, pointsBalance: value.pointsBalance),
+            loaded.copyWith(
+              ledger: value,
+              clearLedgerError: true,
+              pointsBalance: value.pointsBalance,
+            ),
           );
         case Err(:final error):
-          emit(loaded.copyWith(bannerError: error));
+          emit(loaded.copyWith(ledgerError: error, bannerError: error));
       }
     }
   }

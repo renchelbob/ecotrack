@@ -22,6 +22,7 @@ final class _FoxMascotWidgetState()
     with SingleTickerProviderStateMixin {
   late final AnimationController _breathController;
   bool _localPressing = false;
+  bool _disableAnimations = false;
 
   @override
   void initState() {
@@ -30,7 +31,25 @@ final class _FoxMascotWidgetState()
       vsync: this,
       duration: const Duration(milliseconds: 3200),
     );
-    _breathController.repeat(reverse: true);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disableAnimations =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (_disableAnimations == disableAnimations &&
+        (disableAnimations || _breathController.isAnimating)) {
+      return;
+    }
+    _disableAnimations = disableAnimations;
+    if (disableAnimations) {
+      _breathController
+        ..stop()
+        ..value = 0.0;
+    } else if (!_breathController.isAnimating) {
+      _breathController.repeat(reverse: true);
+    }
   }
 
   @override
@@ -49,6 +68,9 @@ final class _FoxMascotWidgetState()
   @override
   Widget build(BuildContext context) {
     final squinting = widget.isPointerSquinting || _localPressing;
+    final transitionDuration = _disableAnimations
+        ? Duration.zero
+        : const Duration(milliseconds: 250);
     return GestureDetector(
       behavior: .opaque,
       onTapDown: (_) => _setSquinting(true),
@@ -63,16 +85,23 @@ final class _FoxMascotWidgetState()
         alignment: .topCenter,
         clipBehavior: .none,
         children: [
-          AnimatedBuilder(
-            animation: _breathController,
-            builder: (context, child) => RepaintBoundary(
-              child: CustomPaint(
-                size: widget.size,
-                painter: MascotVectorPainter(
-                  mood: widget.mood,
-                  breathingPhase: _breathController.value,
-                  equippedAccessoryCode: widget.equippedAccessoryCode,
-                  isPointerSquinting: squinting,
+          AnimatedScale(
+            scale: squinting ? 0.96 : 1.0,
+            duration: transitionDuration,
+            curve: Curves.easeOutCubic,
+            child: AnimatedBuilder(
+              animation: _breathController,
+              builder: (context, child) => RepaintBoundary(
+                child: CustomPaint(
+                  size: widget.size,
+                  painter: MascotVectorPainter(
+                    mood: widget.mood,
+                    breathingPhase: _disableAnimations
+                        ? 0.0
+                        : _breathController.value,
+                    equippedAccessoryCode: widget.equippedAccessoryCode,
+                    isPointerSquinting: squinting,
+                  ),
                 ),
               ),
             ),

@@ -202,7 +202,7 @@ final class _StubPushProvider() implements PushProvider {
   @override
   Future<void> registerCurrentToken({
     required String deviceId,
-    String platform = 'fcm_android',
+    String? platform,
   }) => Future<void>.value();
 
   @override
@@ -331,6 +331,7 @@ final class _StubMapActivityRepo() implements MapActivityRepository {
     required double maxLon,
     required int zoom,
     List<WasteFractionCode> fractions = const <WasteFractionCode>[],
+    bool? includeUnverified,
   }) async => const Ok(
     WastePointsBboxResponse(
       attributionBannerRu: WastePointsBboxResponse.defaultAttributionBannerRu,

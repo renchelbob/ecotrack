@@ -80,16 +80,18 @@ final class ProfileSqliteDao(
     required String idempotencyKey,
   }) async {
     final nowMs = DateTime.now().millisecondsSinceEpoch;
-    await _db.database.transaction(
-      (txn) => _upsertProfileTxn(txn, optimisticProfile, nowMs),
-    );
-    await _outbox.enqueue(
-      operationType: 'update_user_settings',
-      httpMethod: 'PATCH',
-      endpointPath: '/api/v1/users/me',
-      payloadJson: jsonEncode(patchPayload),
-      idempotencyKey: idempotencyKey,
-    );
+    await _db.database.transaction((txn) async {
+      await _upsertProfileTxn(txn, optimisticProfile, nowMs);
+      await _outbox.enqueue(
+        operationType: 'update_user_settings',
+        httpMethod: 'PATCH',
+        endpointPath: '/api/v1/users/me',
+        payloadJson: jsonEncode(patchPayload),
+        idempotencyKey: idempotencyKey,
+        txn: txn,
+      );
+    });
+    await _outbox.notifyPendingCount();
   }
 
   Future<void> saveEquippedAccessoryAndEnqueueOutbox({
@@ -112,14 +114,16 @@ final class ProfileSqliteDao(
           whereArgs: [accessoryCode],
         );
       }
+      await _outbox.enqueue(
+        operationType: 'equip_mascot_accessory',
+        httpMethod: 'PUT',
+        endpointPath: '/api/v1/users/me/mascot/accessory',
+        payloadJson: jsonEncode({'accessory_code': accessoryCode}),
+        idempotencyKey: idempotencyKey,
+        txn: txn,
+      );
     });
-    await _outbox.enqueue(
-      operationType: 'equip_mascot_accessory',
-      httpMethod: 'PUT',
-      endpointPath: '/api/v1/users/me/mascot/accessory',
-      payloadJson: jsonEncode({'accessory_code': accessoryCode}),
-      idempotencyKey: idempotencyKey,
-    );
+    await _outbox.notifyPendingCount();
   }
 
   Future<void> cacheBadges(BadgesListResponse badges) async {

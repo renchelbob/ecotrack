@@ -330,16 +330,7 @@ final class OAuthPkceClient({
       );
     } on PlatformException catch (error) {
       if (error.code == 'OAUTH_CANCELLED') {
-        return const Err(
-          AppError(
-            code: 'OAUTH_CANCELLED',
-            httpStatus: 400,
-            domain: 'auth',
-            retryable: false,
-            clientAction: .showBanner,
-            uiMessageRu: 'Авторизация отменена пользователем',
-          ),
-        );
+        return const Err(_cancelledError);
       }
       if (error.code == 'OAUTH_STATE_MISMATCH' ||
           error.code == 'OAUTH_PKCE_VERIFICATION_FAILED') {
@@ -348,6 +339,15 @@ final class OAuthPkceClient({
       return Err(AppError.fromCode('OAUTH_CODE_EXCHANGE_FAILED'));
     }
   }
+
+  static const AppError _cancelledError = AppError(
+    code: 'OAUTH_CANCELLED',
+    httpStatus: 400,
+    domain: 'auth',
+    retryable: false,
+    clientAction: .showBanner,
+    uiMessageRu: 'Авторизация отменена пользователем',
+  );
 
   Future<Result<OAuthPkcePayload, AppError>> _authorizeWithAppAuth(
     FlutterAppAuth client,
@@ -394,7 +394,7 @@ final class OAuthPkceClient({
         ),
       );
     } on FlutterAppAuthUserCancelledException {
-      return Err(AppError.fromCode('OAUTH_CODE_EXCHANGE_FAILED'));
+      return const Err(_cancelledError);
     } on PlatformException {
       return Err(AppError.fromCode('OAUTH_CODE_EXCHANGE_FAILED'));
     }

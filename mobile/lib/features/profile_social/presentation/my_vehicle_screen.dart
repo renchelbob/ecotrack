@@ -214,7 +214,11 @@ final class const _VehicleFormBody({
   Widget build(BuildContext context) {
     final cubit = context.read<VehicleCubit>();
     final stage = EcoStageTheme.stageOf(context);
-    final unit = draftFuel == .electric ? 'кВт·ч / 100 км' : 'л / 100 км';
+    final unit = switch (draftFuel) {
+      .electric => 'кВт·ч / 100 км',
+      .cng => 'м³ / 100 км',
+      _ => 'л / 100 км',
+    };
 
     return ListView(
       padding: const .fromLTRB(16, 12, 16, 24),

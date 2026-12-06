@@ -19,9 +19,24 @@ final class StatsRepositoryImpl(
 ]) implements StatsRepository {
   final StatsSqliteDao _dao = dao ?? StatsSqliteDao(db);
 
-  int? _lastOfflineCachedAtMs;
+  int? _emissionsOfflineAtMs;
+  int? _equivalentsOfflineAtMs;
+  int? _leaderboardOfflineAtMs;
+  int? _forestOfflineAtMs;
 
-  int? get lastOfflineCachedAtMs => _lastOfflineCachedAtMs;
+  int? get lastOfflineCachedAtMs {
+    final values = <int>[
+      ?_emissionsOfflineAtMs,
+      ?_equivalentsOfflineAtMs,
+      ?_leaderboardOfflineAtMs,
+      ?_forestOfflineAtMs,
+    ];
+    if (values.isEmpty) {
+      return null;
+    }
+    values.sort();
+    return values.last;
+  }
 
   @override
   Future<Result<EmissionsStatisticsResponse, AppError>> getEmissionsStatistics(
@@ -45,14 +60,14 @@ final class StatsRepositoryImpl(
     final netResult = _flattenParserResult(netOuter);
     switch (netResult) {
       case Ok(:final value):
-        _lastOfflineCachedAtMs = null;
+        _emissionsOfflineAtMs = null;
         final enriched = await _dao.enrichWithTransportShares(value);
         await _dao.saveEmissionsSnapshot(enriched);
         return Ok(enriched);
       case Err(:final error):
         final cached = await _dao.loadEmissionsSnapshot(period);
         if (cached != null) {
-          _lastOfflineCachedAtMs = cached.updatedAtMs;
+          _emissionsOfflineAtMs = cached.updatedAtMs;
           return Ok(cached.stats);
         }
         return Err(error);
@@ -105,12 +120,13 @@ final class StatsRepositoryImpl(
     final netResult = _flattenParserResult(netOuter);
     switch (netResult) {
       case Ok(:final value):
+        _equivalentsOfflineAtMs = null;
         await _dao.saveEquivalentsSnapshot(value);
         return Ok(value);
       case Err(:final error):
         final cached = await _dao.loadEquivalentsSnapshot();
         if (cached != null) {
-          _lastOfflineCachedAtMs = cached.updatedAtMs;
+          _equivalentsOfflineAtMs = cached.updatedAtMs;
           return Ok(cached.equivalents);
         }
         return Err(error);
@@ -133,12 +149,13 @@ final class StatsRepositoryImpl(
     final netResult = _flattenParserResult(netOuter);
     switch (netResult) {
       case Ok(:final value):
+        _leaderboardOfflineAtMs = null;
         await _dao.saveLeaderboard(value);
         return Ok(value);
       case Err(:final error):
         final cached = await _dao.loadLeaderboard();
         if (cached != null) {
-          _lastOfflineCachedAtMs = cached.updatedAtMs;
+          _leaderboardOfflineAtMs = cached.updatedAtMs;
           return Ok(cached.board);
         }
         return Err(error);
@@ -161,15 +178,17 @@ final class StatsRepositoryImpl(
     final netResult = _flattenParserResult(netOuter);
     switch (netResult) {
       case Ok(:final value):
+        _forestOfflineAtMs = null;
         await _dao.saveSharedForestSnapshot(value);
         return Ok(value);
       case Err(:final error):
         if (error.code == 'SHARED_FOREST_CHALLENGE_NOT_ACTIVE') {
+          _forestOfflineAtMs = null;
           return Err(error);
         }
         final cached = await _dao.loadSharedForestSnapshot();
         if (cached != null) {
-          _lastOfflineCachedAtMs = cached.updatedAtMs;
+          _forestOfflineAtMs = cached.updatedAtMs;
           return Ok(cached.challenge);
         }
         return Err(error);

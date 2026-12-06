@@ -153,15 +153,24 @@ final class ErrorCatalogRegistry._() {
     int? fallbackHttpStatus,
   }) {
     final errorCode = json['error_code'];
-    final traceId = json['trace_id'] as String?;
+    final traceId = switch (json['trace_id']) {
+      final String s => s,
+      _ => null,
+    };
     final rawDetails = json['details'];
     final parsedDetails = <ErrorFieldIssue>[];
 
     if (rawDetails is List<Object?>) {
       for (final item in rawDetails) {
         if (item is Map<String, Object?>) {
-          final field = item['field'] as String? ?? '';
-          final issue = item['issue'] as String? ?? '';
+          final field = switch (item['field']) {
+            final String s => s,
+            _ => '',
+          };
+          final issue = switch (item['issue']) {
+            final String s => s,
+            _ => '',
+          };
           parsedDetails.add(ErrorFieldIssue(field, issue));
         }
       }
@@ -173,7 +182,7 @@ final class ErrorCatalogRegistry._() {
 
     final fallbackCode = switch (fallbackHttpStatus) {
       401 => 'AUTH_TOKEN_INVALID',
-      403 => 'FZ152_CONSENT_REQUIRED',
+      403 => 'INTERNAL_SERVER_ERROR',
       422 => 'VALIDATION_ERROR',
       429 => 'RATE_LIMIT_EXCEEDED',
       503 => 'DATABASE_UNAVAILABLE',

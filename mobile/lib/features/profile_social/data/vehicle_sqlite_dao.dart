@@ -37,21 +37,28 @@ final class VehicleSqliteDao(
     required String idempotencyKey,
   }) async {
     final nowMs = DateTime.now().millisecondsSinceEpoch;
-    await _db.database.transaction(
-      (txn) =>
-          _upsertVehicleTxn(txn, userId, vehicle, isDirty: true, nowMs: nowMs),
-    );
-    await _outbox.enqueue(
-      operationType: 'update_user_vehicle',
-      httpMethod: 'PUT',
-      endpointPath: '/api/v1/users/me/vehicle',
-      payloadJson: jsonEncode({
-        'vehicle_name': vehicle.vehicleName,
-        'fuel': vehicle.fuel.wireName,
-        'consumption_per_100km': vehicle.consumptionPer100km,
-      }),
-      idempotencyKey: idempotencyKey,
-    );
+    await _db.database.transaction((txn) async {
+      await _upsertVehicleTxn(
+        txn,
+        userId,
+        vehicle,
+        isDirty: true,
+        nowMs: nowMs,
+      );
+      await _outbox.enqueue(
+        operationType: 'update_user_vehicle',
+        httpMethod: 'PUT',
+        endpointPath: '/api/v1/users/me/vehicle',
+        payloadJson: jsonEncode({
+          'vehicle_name': vehicle.vehicleName,
+          'fuel': vehicle.fuel.wireName,
+          'consumption_per_100km': vehicle.consumptionPer100km,
+        }),
+        idempotencyKey: idempotencyKey,
+        txn: txn,
+      );
+    });
+    await _outbox.notifyPendingCount();
   }
 
   Future<void> deleteLocalVehicle() async {
@@ -61,14 +68,18 @@ final class VehicleSqliteDao(
   Future<void> deleteVehicleAndEnqueueOutbox({
     required String idempotencyKey,
   }) async {
-    await _db.database.delete('local_user_vehicle');
-    await _outbox.enqueue(
-      operationType: 'update_user_vehicle',
-      httpMethod: 'DELETE',
-      endpointPath: '/api/v1/users/me/vehicle',
-      payloadJson: '{}',
-      idempotencyKey: idempotencyKey,
-    );
+    await _db.database.transaction((txn) async {
+      await txn.delete('local_user_vehicle');
+      await _outbox.enqueue(
+        operationType: 'update_user_vehicle',
+        httpMethod: 'DELETE',
+        endpointPath: '/api/v1/users/me/vehicle',
+        payloadJson: '{}',
+        idempotencyKey: idempotencyKey,
+        txn: txn,
+      );
+    });
+    await _outbox.notifyPendingCount();
   }
 
   Future<List<TransportPresetItem>> getTransportPresets() async {

@@ -13,6 +13,7 @@ final class const StatsLoading() extends StatsState;
 
 final class const StatsLoaded({
   required final EmissionsStatisticsResponse emissions,
+  final EmissionsStatisticsResponse? overviewEmissions,
   required final PaginatedActivityHistoryResponse history,
   required final EcoEquivalentsResponse equivalents,
   required final FriendsLeaderboardResponse leaderboard,
@@ -23,8 +24,12 @@ final class const StatsLoaded({
   final int? offlineCachedAtMs,
   final AppError? bannerError,
 }) extends StatsState {
+  EmissionsStatisticsResponse get overview7DayEmissions =>
+      overviewEmissions ?? emissions;
+
   StatsLoaded copyWith({
     EmissionsStatisticsResponse? emissions,
+    EmissionsStatisticsResponse? overviewEmissions,
     PaginatedActivityHistoryResponse? history,
     EcoEquivalentsResponse? equivalents,
     FriendsLeaderboardResponse? leaderboard,
@@ -39,6 +44,7 @@ final class const StatsLoaded({
     bool clearBannerError = false,
   }) => StatsLoaded(
     emissions: emissions ?? this.emissions,
+    overviewEmissions: overviewEmissions ?? this.overviewEmissions,
     history: history ?? this.history,
     equivalents: equivalents ?? this.equivalents,
     leaderboard: leaderboard ?? this.leaderboard,
@@ -196,6 +202,9 @@ final class StatsCubit(
     required bool keepExisting,
   }) async {
     final emissionsFuture = _statsRepo.getEmissionsStatistics(period);
+    final overviewFuture = period == 'days'
+        ? null
+        : _statsRepo.getEmissionsStatistics('days');
     final historyFuture = _statsRepo.getActivityHistory();
     final equivalentsFuture = _statsRepo.getEcoEquivalents();
     final leaderboardFuture = _statsRepo.getWeeklyLeaderboard();
@@ -203,6 +212,7 @@ final class StatsCubit(
     final friendsOverviewFuture = _friendsRepo.getFriendsOverview();
 
     final emissionsRes = await emissionsFuture;
+    final overviewRes = overviewFuture != null ? await overviewFuture : null;
     final historyRes = await historyFuture;
     final equivalentsRes = await equivalentsFuture;
     final leaderboardRes = await leaderboardFuture;
@@ -227,6 +237,12 @@ final class StatsCubit(
           lifetime: value.equivalents,
           currentWeek: value.equivalents,
         );
+        final overview7d = period == 'days'
+            ? value
+            : (overviewRes?.valueOrNull ??
+                  (state is StatsLoaded
+                      ? (state as StatsLoaded).overview7DayEmissions
+                      : null));
         final history =
             historyRes.valueOrNull ??
             const PaginatedActivityHistoryResponse(
@@ -241,6 +257,7 @@ final class StatsCubit(
         final cachedMs = _readOfflineTimestamp?.call();
         final nonFatalError = _pickSecondaryError(
           historyRes: historyRes,
+          equivalentsRes: equivalentsRes,
           leaderboardRes: leaderboardRes,
           sharedForestRes: sharedForestRes,
         );
@@ -248,6 +265,7 @@ final class StatsCubit(
         emit(
           StatsLoaded(
             emissions: value,
+            overviewEmissions: overview7d,
             history: history,
             equivalents: equivalents,
             leaderboard: leaderboard,
@@ -277,6 +295,7 @@ final class StatsCubit(
 
   AppError? _pickSecondaryError({
     required Result<PaginatedActivityHistoryResponse, AppError> historyRes,
+    required Result<EcoEquivalentsResponse, AppError> equivalentsRes,
     required Result<FriendsLeaderboardResponse, AppError> leaderboardRes,
     required Result<SharedForestChallengeResponse, AppError> sharedForestRes,
   }) {
@@ -285,7 +304,9 @@ final class StatsCubit(
         return error;
       }
     }
-    return historyRes.errorOrNull ?? leaderboardRes.errorOrNull;
+    return historyRes.errorOrNull ??
+        equivalentsRes.errorOrNull ??
+        leaderboardRes.errorOrNull;
   }
 
   @override

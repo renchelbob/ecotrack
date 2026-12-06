@@ -131,21 +131,27 @@ final class MapRepositoryImpl(
         return Ok(value);
       case Err(:final error):
         if (_isOfflineError(error)) {
-          final localSummary = await _saveOptimisticStepSummary(
-            activityDate: activityDate,
-            rawSensorSteps: effectiveSteps,
-            userId: profileMeta.userId,
-            strideLengthCm: profileMeta.strideLengthCm,
-            pointsBalance: profileMeta.pointsBalance,
-            tzOffsetMin: tzOffsetMin,
-          );
-          await _outbox.enqueue(
-            operationType: 'sync_daily_steps',
-            httpMethod: 'PUT',
-            endpointPath: '/api/v1/activity/steps/daily',
-            payloadJson: jsonEncode(payload),
-            idempotencyKey: idempotencyKey,
-          );
+          final localSummary = await _db.database.transaction((txn) async {
+            final saved = await _saveOptimisticStepSummary(
+              activityDate: activityDate,
+              rawSensorSteps: effectiveSteps,
+              userId: profileMeta.userId,
+              strideLengthCm: profileMeta.strideLengthCm,
+              pointsBalance: profileMeta.pointsBalance,
+              tzOffsetMin: tzOffsetMin,
+              executor: txn,
+            );
+            await _outbox.enqueue(
+              operationType: 'sync_daily_steps',
+              httpMethod: 'PUT',
+              endpointPath: '/api/v1/activity/steps/daily',
+              payloadJson: jsonEncode(payload),
+              idempotencyKey: idempotencyKey,
+              txn: txn,
+            );
+            return saved;
+          });
+          await _outbox.notifyPendingCount();
           unawaited(_outbox.flush());
           _emitSummary(localSummary);
           return Ok(localSummary);
@@ -212,14 +218,12 @@ final class MapRepositoryImpl(
           final optimistic = await _saveOptimisticAllocations(
             activityDate: activityDate,
             inputs: allocations,
+            outboxOperationType: 'upsert_segment_allocation',
+            outboxEndpointPath: endpoint,
+            outboxPayloadJson: jsonEncode(payload),
+            outboxIdempotencyKey: idempotencyKey,
           );
-          await _outbox.enqueue(
-            operationType: 'upsert_segment_allocation',
-            httpMethod: 'PUT',
-            endpointPath: endpoint,
-            payloadJson: jsonEncode(payload),
-            idempotencyKey: idempotencyKey,
-          );
+          await _outbox.notifyPendingCount();
           unawaited(_outbox.flush());
           _emitSummary(optimistic.summary);
           return Ok(optimistic);
@@ -250,24 +254,30 @@ final class MapRepositoryImpl(
         return Ok(value);
       case Err(:final error):
         if (_isOfflineError(error)) {
-          await _db.database.delete(
-            'local_route_segment_allocations',
-            where: 'id = ?',
-            whereArgs: [allocationId],
-          );
-          final recomputed = await _recomputeSummaryAfterAllocationChange(
-            activityDate,
-          );
-          await _outbox.enqueue(
-            operationType: 'delete_segment_allocation',
-            httpMethod: 'DELETE',
-            endpointPath: endpoint,
-            payloadJson: jsonEncode(<String, Object?>{
-              'activity_date': activityDate,
-              'allocation_id': allocationId,
-            }),
-            idempotencyKey: idempotencyKey,
-          );
+          final recomputed = await _db.database.transaction((txn) async {
+            await txn.delete(
+              'local_route_segment_allocations',
+              where: 'id = ?',
+              whereArgs: [allocationId],
+            );
+            final updated = await _recomputeSummaryAfterAllocationChange(
+              activityDate,
+              executor: txn,
+            );
+            await _outbox.enqueue(
+              operationType: 'delete_segment_allocation',
+              httpMethod: 'DELETE',
+              endpointPath: endpoint,
+              payloadJson: jsonEncode(<String, Object?>{
+                'activity_date': activityDate,
+                'allocation_id': allocationId,
+              }),
+              idempotencyKey: idempotencyKey,
+              txn: txn,
+            );
+            return updated;
+          });
+          await _outbox.notifyPendingCount();
           unawaited(_outbox.flush());
           _emitSummary(recomputed.summary);
           return Ok(recomputed);
@@ -391,36 +401,40 @@ final class MapRepositoryImpl(
       case Err(:final error):
         if (_isOfflineError(error)) {
           final distM = await _distanceToCachedPoint(pointId, userLat, userLon);
-          await _db.database.insert('pending_waste_point_reports', {
-            'id': UuidV7.generate(),
-            'idempotency_key': idempotencyKey,
-            'waste_point_id': pointId,
-            'report_type': reportType.wireName,
-            'comment': comment?.trim(),
-            'user_lat': userLat,
-            'user_lon': userLon,
-            'distance_to_point_m': distM,
-            'sync_status': 'pending',
-            'created_at_ms': DateTime.now().millisecondsSinceEpoch,
-          }, conflictAlgorithm: ConflictAlgorithm.replace);
-          if (_db.isInitialized) {
-            final col = reportType == .confirmWorking
-                ? 'confirmations_count'
-                : 'issues_count';
-            await _db.database.rawUpdate(
-              'UPDATE cached_waste_points '
-              'SET $col = COALESCE($col, 0) + 1 '
-              'WHERE id = ?',
-              [pointId],
+          await _db.database.transaction((txn) async {
+            await txn.insert('pending_waste_point_reports', {
+              'id': UuidV7.generate(),
+              'idempotency_key': idempotencyKey,
+              'waste_point_id': pointId,
+              'report_type': reportType.wireName,
+              'comment': comment?.trim(),
+              'user_lat': userLat,
+              'user_lon': userLon,
+              'distance_to_point_m': distM,
+              'sync_status': 'pending',
+              'created_at_ms': DateTime.now().millisecondsSinceEpoch,
+            }, conflictAlgorithm: ConflictAlgorithm.replace);
+            if (_db.isInitialized) {
+              final col = reportType == .confirmWorking
+                  ? 'confirmations_count'
+                  : 'issues_count';
+              await txn.rawUpdate(
+                'UPDATE cached_waste_points '
+                'SET $col = COALESCE($col, 0) + 1 '
+                'WHERE id = ?',
+                [pointId],
+              );
+            }
+            await _outbox.enqueue(
+              operationType: 'submit_waste_point_report',
+              httpMethod: 'POST',
+              endpointPath: endpoint,
+              payloadJson: jsonEncode(payload),
+              idempotencyKey: idempotencyKey,
+              txn: txn,
             );
-          }
-          await _outbox.enqueue(
-            operationType: 'submit_waste_point_report',
-            httpMethod: 'POST',
-            endpointPath: endpoint,
-            payloadJson: jsonEncode(payload),
-            idempotencyKey: idempotencyKey,
-          );
+          });
+          await _outbox.notifyPendingCount();
           unawaited(_outbox.flush());
           return Err(error);
         }
@@ -468,11 +482,12 @@ final class MapRepositoryImpl(
   getLastKnownOrCurrentPosition() => _gps.getCurrentPosition();
 
   Future<({String userId, int strideLengthCm, int pointsBalance})>
-  _readProfileMeta() async {
+  _readProfileMeta({DatabaseExecutor? executor}) async {
     if (!_db.isInitialized) {
       return (userId: 'local-user', strideLengthCm: 74, pointsBalance: 0);
     }
-    final rows = await _db.database.query('local_user_profile', limit: 1);
+    final exec = executor ?? _db.database;
+    final rows = await exec.query('local_user_profile', limit: 1);
     if (rows.isEmpty) {
       return (userId: 'local-user', strideLengthCm: 74, pointsBalance: 0);
     }
@@ -493,9 +508,11 @@ final class MapRepositoryImpl(
   Future<DailyActivitySummary?> _readLocalSummary(
     String activityDate, {
     required int pointsBalance,
+    DatabaseExecutor? executor,
   }) async {
     if (!_db.isInitialized) return null;
-    final rows = await _db.database.query(
+    final exec = executor ?? _db.database;
+    final rows = await exec.query(
       'local_daily_step_summaries',
       where: 'activity_date = ?',
       whereArgs: [activityDate],
@@ -515,10 +532,12 @@ final class MapRepositoryImpl(
     required int strideLengthCm,
     required int pointsBalance,
     required int tzOffsetMin,
+    DatabaseExecutor? executor,
   }) async {
     final existing = await _readLocalSummary(
       activityDate,
       pointsBalance: pointsBalance,
+      executor: executor,
     );
     final cappedSteps = math.min(rawSensorSteps, Co2Math.maxDailySteps);
     final validated = math.max(existing?.validatedSteps ?? 0, cappedSteps);
@@ -554,6 +573,7 @@ final class MapRepositoryImpl(
       userId: userId,
       tzOffsetMinutes: tzOffsetMin,
       syncStatus: 'pending',
+      executor: executor,
     );
     return summary;
   }
@@ -563,9 +583,11 @@ final class MapRepositoryImpl(
     required String userId,
     required int tzOffsetMinutes,
     required String syncStatus,
+    DatabaseExecutor? executor,
   }) async {
     if (!_db.isInitialized) return;
-    final existing = await _db.database.query(
+    final exec = executor ?? _db.database;
+    final existing = await exec.query(
       'local_daily_step_summaries',
       columns: ['pedometer_boot_baseline', 'last_synced_at_ms'],
       where: 'activity_date = ?',
@@ -579,7 +601,7 @@ final class MapRepositoryImpl(
         ? null
         : existing.first['last_synced_at_ms'];
     final nowMs = DateTime.now().millisecondsSinceEpoch;
-    await _db.database.insert('local_daily_step_summaries', {
+    await exec.insert('local_daily_step_summaries', {
       'activity_date': summary.activityDate,
       'user_id': userId,
       'timezone_offset_minutes': tzOffsetMinutes,
@@ -667,12 +689,17 @@ final class MapRepositoryImpl(
     });
   }
 
-  Future<DailyActivityDetail> _loadLocalDailyDetail(String activityDate) async {
-    final meta = await _readProfileMeta();
+  Future<DailyActivityDetail> _loadLocalDailyDetail(
+    String activityDate, {
+    DatabaseExecutor? executor,
+  }) async {
+    final exec = _db.isInitialized ? (executor ?? _db.database) : null;
+    final meta = await _readProfileMeta(executor: exec);
     final summary =
         await _readLocalSummary(
           activityDate,
           pointsBalance: meta.pointsBalance,
+          executor: exec,
         ) ??
         DailyActivitySummary.emptyForDate(
           activityDate,
@@ -680,7 +707,7 @@ final class MapRepositoryImpl(
           pointsBalance: meta.pointsBalance,
         );
 
-    if (!_db.isInitialized) {
+    if (exec == null) {
       return DailyActivityDetail(
         summary: summary,
         isEditable: _isDateEditable(activityDate),
@@ -691,7 +718,7 @@ final class MapRepositoryImpl(
       );
     }
 
-    final ptRows = await _db.database.query(
+    final ptRows = await exec.query(
       'local_gps_track_points',
       where: 'activity_date = ?',
       whereArgs: [activityDate],
@@ -702,7 +729,7 @@ final class MapRepositoryImpl(
         .whereType<GpsTrackPointClassified>()
         .toList();
 
-    final allocRows = await _db.database.query(
+    final allocRows = await exec.query(
       'local_route_segment_allocations',
       where: 'activity_date = ?',
       whereArgs: [activityDate],
@@ -775,13 +802,17 @@ final class MapRepositoryImpl(
   Future<DailyActivityDetail> _saveOptimisticAllocations({
     required String activityDate,
     required List<RouteSegmentAllocationInput> inputs,
+    String? outboxOperationType,
+    String? outboxEndpointPath,
+    String? outboxPayloadJson,
+    String? outboxIdempotencyKey,
   }) async {
     final existingDetail = await _loadLocalDailyDetail(activityDate);
     final trackPoints = existingDetail.trackPoints;
     final presets = await _readLocalTransportGPerM();
     final nowMs = DateTime.now().millisecondsSinceEpoch;
 
-    await _db.database.transaction((txn) async {
+    return await _db.database.transaction((txn) async {
       await txn.delete(
         'local_route_segment_allocations',
         where: 'activity_date = ?',
@@ -831,16 +862,35 @@ final class MapRepositoryImpl(
           'updated_at_ms': nowMs,
         });
       }
+      final updatedDetail = await _recomputeSummaryAfterAllocationChange(
+        activityDate,
+        executor: txn,
+      );
+      if (outboxOperationType != null &&
+          outboxEndpointPath != null &&
+          outboxPayloadJson != null) {
+        await _outbox.enqueue(
+          operationType: outboxOperationType,
+          httpMethod: 'PUT',
+          endpointPath: outboxEndpointPath,
+          payloadJson: outboxPayloadJson,
+          idempotencyKey: outboxIdempotencyKey,
+          txn: txn,
+        );
+      }
+      return updatedDetail;
     });
-
-    return await _recomputeSummaryAfterAllocationChange(activityDate);
   }
 
   Future<DailyActivityDetail> _recomputeSummaryAfterAllocationChange(
-    String activityDate,
-  ) async {
-    final detail = await _loadLocalDailyDetail(activityDate);
-    final meta = await _readProfileMeta();
+    String activityDate, {
+    DatabaseExecutor? executor,
+  }) async {
+    final detail = await _loadLocalDailyDetail(
+      activityDate,
+      executor: executor,
+    );
+    final meta = await _readProfileMeta(executor: executor);
     final allocDist = detail.allocations.fold<double>(
       0.0,
       (acc, a) => acc + a.segmentDistanceM,
@@ -881,6 +931,7 @@ final class MapRepositoryImpl(
       userId: meta.userId,
       tzOffsetMinutes: DateTime.now().timeZoneOffset.inMinutes,
       syncStatus: 'pending',
+      executor: executor,
     );
     return DailyActivityDetail(
       summary: updated,

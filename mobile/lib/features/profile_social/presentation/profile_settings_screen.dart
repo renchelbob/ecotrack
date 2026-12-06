@@ -534,7 +534,9 @@ final class const _SocialAndVehicleSection({required final UserProfile profile})
           icon: PhosphorIconsRegular.recycle,
           title: 'Карта пунктов РСО',
           subtitle: 'Пункты приёма вторсырья рядом',
-          onTap: () => context.go('/map?mode=rso'),
+          onTap: () => context.go(
+            '/map?mode=rso&r=${DateTime.now().microsecondsSinceEpoch}',
+          ),
         ),
       ],
     );

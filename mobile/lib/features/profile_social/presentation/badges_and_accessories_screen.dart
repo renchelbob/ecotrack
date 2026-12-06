@@ -407,7 +407,7 @@ final class const _AccessoryRow({
           const SizedBox(width: 10),
           if (item.isUnlocked)
             ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 88, minHeight: 40),
+              constraints: const BoxConstraints(minWidth: 88, minHeight: 48),
               child: isEquipped
                   ? OutlinedButton(
                       onPressed: isSaving
@@ -417,7 +417,7 @@ final class const _AccessoryRow({
                         backgroundColor: EcoColors.surfaceMuted,
                         foregroundColor: EcoColors.inkPrimary,
                         side: .none,
-                        minimumSize: const Size(84, 40),
+                        minimumSize: const Size(84, 48),
                         padding: const .symmetric(horizontal: 14),
                         shape: const RoundedRectangleBorder(
                           borderRadius: .all(.circular(10)),
@@ -432,7 +432,7 @@ final class const _AccessoryRow({
                       style: ElevatedButton.styleFrom(
                         backgroundColor: EcoColors.inkPrimary,
                         foregroundColor: EcoColors.surfacePrimary,
-                        minimumSize: const Size(84, 40),
+                        minimumSize: const Size(84, 48),
                         padding: const .symmetric(horizontal: 14),
                         shape: const RoundedRectangleBorder(
                           borderRadius: .all(.circular(10)),

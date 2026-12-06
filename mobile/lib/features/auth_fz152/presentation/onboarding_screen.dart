@@ -817,7 +817,7 @@ final class _ConsentBoxState() extends State<_ConsentBox> {
                         ),
                       ),
                       const TextSpan(
-                        text: ' и даю согласие на обработку персональных данных согласно 152-ФЗ РФ.',
+                        text: ' и даю согласие на обработку персональных данных (включая показатели активности и геопозицию) согласно 152-ФЗ РФ.',
                       ),
                     ],
                   ),
@@ -898,14 +898,11 @@ final class const _OAuthProviderButton({
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final isPrimaryDark = provider == .yandex;
     final bgColor = !enabled
         ? EcoColors.surfaceMuted
-        : (isPrimaryDark ? EcoColors.inkPrimary : EcoColors.surfacePrimary);
-    final fgColor = !enabled
-        ? EcoColors.inkTertiary
-        : (isPrimaryDark ? EcoColors.surfacePrimary : EcoColors.inkPrimary);
-    final side = !enabled || isPrimaryDark
+        : EcoColors.surfacePrimary;
+    final fgColor = !enabled ? EcoColors.inkTertiary : EcoColors.inkPrimary;
+    final side = !enabled
         ? BorderSide.none
         : const BorderSide(color: EcoColors.borderHairline);
 

@@ -288,7 +288,42 @@ void _paintAccessory(
       _paintSolarShades(canvas);
     case 'moss_crown':
       _paintMossCrown(canvas);
+    default:
+      if (code.startsWith('companion')) {
+        _paintCompanion(canvas, breathingPhase);
+      }
   }
+}
+
+void _paintCompanion(Canvas canvas, double phase) {
+  final bob = (phase - 0.5) * 3.0;
+  final center = Offset(60, 178 + bob);
+  final body = Paint()
+    ..color = EcoStage.stage2.chartFill
+    ..style = .fill;
+  final wing = Paint()
+    ..color = EcoColors.surfacePrimary
+    ..style = .fill;
+  canvas
+    ..drawCircle(center, 11, body)
+    ..drawCircle(center, 11, _strokeInk)
+    ..drawOval(
+      Rect.fromCenter(
+        center: center + const Offset(-3, -6),
+        width: 10,
+        height: 6,
+      ),
+      wing,
+    )
+    ..drawOval(
+      Rect.fromCenter(
+        center: center + const Offset(-3, -6),
+        width: 10,
+        height: 6,
+      ),
+      _strokeInk,
+    )
+    ..drawCircle(center + const Offset(4, -2), 1.6, _strokeInk);
 }
 
 void _paintLeafSprout(Canvas canvas, double phase) {

@@ -201,8 +201,6 @@ final class const _MascotHeroStage({
                     size: const Size(216, 216),
                     equippedAccessoryCode: snapshot.equippedAccessoryCode,
                     isPointerSquinting: snapshot.isPointerSquinting,
-                    onSquintingChanged: (down) =>
-                        context.read<HomeCubit>().setPointerSquinting(down),
                   ),
                 ),
               ),
@@ -840,7 +838,9 @@ final class const _AddRouteCtaButton() extends StatelessWidget {
     return SizedBox(
       height: 52,
       child: ElevatedButton.icon(
-        onPressed: () => context.go('/map?mode=routes'),
+        onPressed: () => context.go(
+          '/map?mode=routes&r=${DateTime.now().microsecondsSinceEpoch}',
+        ),
         style: ElevatedButton.styleFrom(
           backgroundColor: stage.primary,
           foregroundColor: EcoColors.surfacePrimary,

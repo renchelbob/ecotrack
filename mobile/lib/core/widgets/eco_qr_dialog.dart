@@ -72,6 +72,7 @@ final class const EcoQrDialog({
 
 final class _EcoQrDialogState() extends State<EcoQrDialog> {
   bool _brightnessBoosted = false;
+  bool _isDisposed = false;
 
   @override
   void initState() {
@@ -82,6 +83,10 @@ final class _EcoQrDialogState() extends State<EcoQrDialog> {
   Future<void> _boostBrightness() async {
     try {
       await ScreenBrightness.instance.setApplicationScreenBrightness(1.0);
+      if (_isDisposed) {
+        await ScreenBrightness.instance.resetApplicationScreenBrightness();
+        return;
+      }
       _brightnessBoosted = true;
     } on PlatformException {
       _brightnessBoosted = false;
@@ -94,6 +99,7 @@ final class _EcoQrDialogState() extends State<EcoQrDialog> {
     if (!_brightnessBoosted) {
       return;
     }
+    _brightnessBoosted = false;
     try {
       await ScreenBrightness.instance.resetApplicationScreenBrightness();
     } on PlatformException {
@@ -105,6 +111,7 @@ final class _EcoQrDialogState() extends State<EcoQrDialog> {
 
   @override
   void dispose() {
+    _isDisposed = true;
     unawaited(_restoreBrightness());
     super.dispose();
   }
