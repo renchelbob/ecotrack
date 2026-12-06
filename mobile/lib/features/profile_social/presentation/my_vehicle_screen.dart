@@ -279,6 +279,7 @@ final class const _VehicleFormBody({
                     onSliderConsumptionChanged(v);
                   },
                 ),
+                const SizedBox(height: 8),
                 TextField(
                   controller: consumptionController,
                   keyboardType: const TextInputType.numberWithOptions(
@@ -286,7 +287,9 @@ final class const _VehicleFormBody({
                   ),
                   onChanged: onConsumptionChanged,
                   decoration: InputDecoration(
-                    labelText: 'Значение ($unit)',
+                    hintText: 'Например, 8,5',
+                    prefixIcon: const Icon(PhosphorIconsRegular.gauge),
+                    suffixText: unit,
                     errorText: consumptionError,
                     errorMaxLines: 2,
                   ),

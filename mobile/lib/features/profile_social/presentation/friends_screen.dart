@@ -475,7 +475,41 @@ final class const _QrScannerSheet() extends StatefulWidget {
 }
 
 final class _QrScannerSheetState() extends State<_QrScannerSheet> {
+  final MobileScannerController _controller = MobileScannerController(
+    detectionSpeed: .noDuplicates,
+    formats: const [.qrCode],
+  );
   bool _handled = false;
+
+  @override
+  void dispose() {
+    unawaited(_controller.dispose());
+    super.dispose();
+  }
+
+  static String _scannerErrorMessageRu(MobileScannerException error) =>
+      switch (error.errorCode) {
+        .permissionDenied => 'Нет доступа к камере. Разрешите доступ к камере в настройках или введите код друга вручную.',
+        .unsupported => 'Сканер QR-кодов не поддерживается на этом устройстве. Введите код друга вручную.',
+        .controllerAlreadyInitialized ||
+        .controllerDisposed ||
+        .controllerUninitialized ||
+        .genericError => 'Не удалось запустить камеру. Попробуйте ещё раз или введите код друга вручную.',
+      };
+
+  Future<void> _retryScanner() async {
+    try {
+      await _controller.stop();
+    } on Exception {
+      // Ignore stop error if controller never started cleanly.
+    }
+    if (!mounted) return;
+    try {
+      await _controller.start();
+    } on Exception {
+      // Handled via controller value errorBuilder state.
+    }
+  }
 
   @override
   Widget build(BuildContext context) => SafeArea(
@@ -509,6 +543,78 @@ final class _QrScannerSheetState() extends State<_QrScannerSheet> {
           ),
           Expanded(
             child: MobileScanner(
+              controller: _controller,
+              placeholderBuilder: (_, _) => const ColoredBox(
+                color: EcoColors.inkPrimary,
+                child: Center(
+                  child: Column(
+                    mainAxisSize: .min,
+                    children: [
+                      CircularProgressIndicator(
+                        color: EcoColors.surfacePrimary,
+                      ),
+                      SizedBox(height: 12),
+                      Text(
+                        'Запуск камеры…',
+                        style: TextStyle(color: EcoColors.surfacePrimary),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              errorBuilder: (context, error, _) => ColoredBox(
+                color: EcoColors.inkPrimary,
+                child: Center(
+                  child: Padding(
+                    padding: const .symmetric(horizontal: 24),
+                    child: Column(
+                      mainAxisSize: .min,
+                      children: [
+                        const Icon(
+                          PhosphorIconsRegular.cameraSlash,
+                          size: 36,
+                          color: EcoColors.surfacePrimary,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          _scannerErrorMessageRu(error),
+                          textAlign: .center,
+                          style: EcoTypography.body.copyWith(
+                            color: EcoColors.surfacePrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          alignment: .center,
+                          children: [
+                            ElevatedButton(
+                              onPressed: () => unawaited(_retryScanner()),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: EcoColors.surfacePrimary,
+                                foregroundColor: EcoColors.inkPrimary,
+                              ),
+                              child: const Text('Повторить'),
+                            ),
+                            OutlinedButton(
+                              onPressed: () => Navigator.of(context).pop(),
+                              style: OutlinedButton.styleFrom(
+                                backgroundColor: Colors.transparent,
+                                foregroundColor: EcoColors.surfacePrimary,
+                                side: const BorderSide(
+                                  color: EcoColors.surfacePrimary,
+                                ),
+                              ),
+                              child: const Text('Ввести код вручную'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
               onDetect: (capture) {
                 if (_handled) return;
                 final value = capture.barcodes.firstOrNull?.rawValue;
