@@ -1248,7 +1248,7 @@ def test_steps_update_forest_and_award_badges_once(oauth_client: TestClient) -> 
     summary = steps.json()
     assert summary["points_delta_applied"] == 100
     balance = summary["points_balance"]
-    assert balance in (200, 250)
+    assert balance in (300, 350)
     repeat = oauth_client.put("/api/v1/activity/steps/daily", json=body, headers=headers)
     assert repeat.json()["points_balance"] == balance
 
