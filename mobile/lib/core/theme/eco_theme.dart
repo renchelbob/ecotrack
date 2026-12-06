@@ -76,10 +76,17 @@ abstract final class const EcoTheme._() {
       trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
     ),
     sliderTheme: SliderThemeData(
+      trackHeight: 6,
+      trackShape: const RoundedRectSliderTrackShape(),
       activeTrackColor: stage.primary,
-      inactiveTrackColor: EcoColors.inkTertiary.withValues(alpha: 0.45),
-      thumbColor: stage.primary,
+      inactiveTrackColor: EcoColors.surfaceMuted,
+      activeTickMarkColor: Colors.transparent,
+      inactiveTickMarkColor: Colors.transparent,
+      tickMarkShape: SliderTickMarkShape.noTickMark,
+      thumbColor: EcoColors.surfacePrimary,
+      thumbShape: _BorderedSliderThumbShape(borderColor: stage.primary),
       overlayColor: stage.primary.withValues(alpha: 0.14),
+      overlayShape: const RoundSliderOverlayShape(overlayRadius: 20),
     ),
     chipTheme: ChipThemeData(
       showCheckmark: false,
@@ -167,4 +174,44 @@ abstract final class const EcoTheme._() {
     ),
     extensions: [EcoStageTheme(stage)],
   );
+}
+
+final class const _BorderedSliderThumbShape({required final Color borderColor})
+    extends SliderComponentShape {
+  static const double _radius = 10;
+  static const double _borderWidth = 2.5;
+
+  @override
+  Size getPreferredSize(bool isEnabled, bool isDiscrete) =>
+      const Size(_radius * 2, _radius * 2);
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset center, {
+    required Animation<double> activationAnimation,
+    required Animation<double> enableAnimation,
+    required bool isDiscrete,
+    required TextPainter labelPainter,
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required TextDirection textDirection,
+    required double value,
+    required double textScaleFactor,
+    required Size sizeWithOverflow,
+  }) {
+    final strokeColor =
+        Color.lerp(EcoColors.inkTertiary, borderColor, enableAnimation.value) ??
+        borderColor;
+    final fillPaint = Paint()
+      ..color = EcoColors.surfacePrimary
+      ..style = .fill;
+    final strokePaint = Paint()
+      ..color = strokeColor
+      ..strokeWidth = _borderWidth
+      ..style = .stroke;
+    context.canvas
+      ..drawCircle(center, _radius, fillPaint)
+      ..drawCircle(center, _radius - _borderWidth / 2, strokePaint);
+  }
 }

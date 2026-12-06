@@ -91,7 +91,17 @@ final class _BadgesAndAccessoriesScreenState()
                       child: Column(
                         mainAxisSize: .min,
                         children: [
-                          Text(error.uiMessageRu, textAlign: .center),
+                          const Icon(
+                            PhosphorIconsRegular.warningCircle,
+                            size: 40,
+                            color: EcoColors.error,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            error.uiMessageRu,
+                            textAlign: .center,
+                            style: EcoTypography.body,
+                          ),
                           const SizedBox(height: 14),
                           ElevatedButton(
                             onPressed: () => unawaited(
@@ -153,139 +163,142 @@ final class const _BadgesTab({
 
   @override
   Widget build(BuildContext context) {
-    final stage = EcoStageTheme.stageOf(context);
     if (badges.badges.isEmpty) {
-      return const Center(
-        child: Text(
-          'Достижения появятся после первых прогулок',
-          style: EcoTypography.body,
+      return Center(
+        child: Padding(
+          padding: const .all(24),
+          child: Text(
+            'Достижения появятся после первых прогулок',
+            textAlign: .center,
+            style: EcoTypography.body.copyWith(color: EcoColors.inkSecondary),
+          ),
         ),
       );
     }
-    return ListView.separated(
-      padding: const .fromLTRB(16, 8, 16, 24),
-      itemCount: badges.badges.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 10),
-      itemBuilder: (_, idx) {
-        final item = badges.badges[idx];
-        final ratio = item.thresholdValue <= 0
-            ? 0.0
-            : (item.currentValue / item.thresholdValue).clamp(0.0, 1.0);
-        return DecoratedBox(
-          decoration: const BoxDecoration(
-            color: EcoColors.surfacePrimary,
-            borderRadius: .all(.circular(16)),
-            border: .fromBorderSide(
-              BorderSide(color: EcoColors.borderHairline),
-            ),
+    final unlockedCount = badges.badges.where((b) => b.isUnlocked).length;
+    return ListView(
+      padding: const .fromLTRB(16, 12, 16, 24),
+      children: [
+        Padding(
+          padding: const .only(left: 4, bottom: 10),
+          child: Text(
+            'Получено $unlockedCount из ${badges.badges.length}',
+            style: EcoTypography.caption,
           ),
-          child: Padding(
-            padding: const .all(16),
-            child: Column(
-              crossAxisAlignment: .start,
+        ),
+        for (var idx = 0; idx < badges.badges.length; idx++) ...[
+          _BadgeProgressCard(
+            item: badges.badges[idx],
+            progressLabel: _formatBadgeProgress(badges.badges[idx]),
+          ),
+          if (idx < badges.badges.length - 1) const SizedBox(height: 12),
+        ],
+      ],
+    );
+  }
+}
+
+final class const _BadgeProgressCard({
+  required final BadgeCatalogProgressItem item,
+  required final String progressLabel,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final stage = EcoStageTheme.stageOf(context);
+    final ratio = item.thresholdValue <= 0
+        ? 0.0
+        : (item.currentValue / item.thresholdValue).clamp(0.0, 1.0);
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: EcoColors.surfacePrimary,
+        borderRadius: .all(.circular(16)),
+        border: .fromBorderSide(BorderSide(color: EcoColors.borderHairline)),
+      ),
+      child: Padding(
+        padding: const .all(16),
+        child: Column(
+          crossAxisAlignment: .start,
+          children: [
+            Row(
               children: [
-                Row(
-                  children: [
-                    SizedBox(
-                      width: 34,
-                      height: 34,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: item.isUnlocked
-                              ? stage.softTint
-                              : EcoColors.surfaceMuted,
-                          borderRadius: const .all(.circular(10)),
-                        ),
-                        child: Icon(
-                          item.isUnlocked
-                              ? PhosphorIconsFill.medal
-                              : PhosphorIconsRegular.lock,
-                          size: 18,
-                          color: item.isUnlocked
-                              ? stage.primary
-                              : EcoColors.inkTertiary,
-                        ),
-                      ),
+                Icon(
+                  item.isUnlocked
+                      ? PhosphorIconsFill.medal
+                      : PhosphorIconsRegular.lock,
+                  size: 24,
+                  color: item.isUnlocked
+                      ? stage.primary
+                      : EcoColors.inkTertiary,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(item.titleRu, style: EcoTypography.bodyStrong),
+                ),
+                const SizedBox(width: 8),
+                if (item.isUnlocked)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: stage.softTint,
+                      borderRadius: const .all(.circular(999)),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
+                    child: Padding(
+                      padding: const .symmetric(horizontal: 10, vertical: 4),
                       child: Text(
-                        item.titleRu,
-                        style: EcoTypography.bodyStrong,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    if (item.isUnlocked)
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: stage.softTint,
-                          borderRadius: const .all(.circular(999)),
-                        ),
-                        child: Padding(
-                          padding: const .symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          child: Text(
-                            'Получено',
-                            style: EcoTypography.micro.copyWith(
-                              color: stage.primary,
-                            ),
-                          ),
-                        ),
-                      )
-                    else
-                      EcoPointsText(
-                        amount: item.rewardPoints,
-                        showPlus: true,
-                        glyphSize: 13,
-                        glyphColor: stage.primary,
-                        style: EcoTypography.caption.copyWith(
-                          color: EcoColors.inkPrimary,
-                          fontWeight: .w600,
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(item.descriptionRu, style: EcoTypography.caption),
-                const SizedBox(height: 12),
-                ClipRRect(
-                  borderRadius: const .all(.circular(999)),
-                  child: LinearProgressIndicator(
-                    value: ratio,
-                    minHeight: 7,
-                    backgroundColor: EcoColors.surfaceMuted,
-                    valueColor: AlwaysStoppedAnimation<Color>(stage.primary),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  mainAxisAlignment: .spaceBetween,
-                  children: [
-                    Text(
-                      _formatBadgeProgress(item),
-                      style: EcoTypography.micro.copyWith(
-                        color: EcoColors.inkSecondary,
-                      ),
-                    ),
-                    if (item.isUnlocked)
-                      EcoPointsText(
-                        amount: item.rewardPoints,
-                        showPlus: true,
-                        glyphSize: 12,
-                        glyphColor: stage.primary,
+                        'Получено',
                         style: EcoTypography.micro.copyWith(
                           color: stage.primary,
                         ),
                       ),
-                  ],
-                ),
+                    ),
+                  )
+                else
+                  EcoPointsText(
+                    amount: item.rewardPoints,
+                    showPlus: true,
+                    glyphSize: 13,
+                    glyphColor: stage.primary,
+                    style: EcoTypography.caption.copyWith(
+                      color: EcoColors.inkPrimary,
+                      fontWeight: .w600,
+                    ),
+                  ),
               ],
             ),
-          ),
-        );
-      },
+            const SizedBox(height: 8),
+            Text(item.descriptionRu, style: EcoTypography.caption),
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: const .all(.circular(999)),
+              child: LinearProgressIndicator(
+                value: ratio,
+                minHeight: 6,
+                backgroundColor: EcoColors.surfaceMuted,
+                valueColor: AlwaysStoppedAnimation<Color>(stage.primary),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: .spaceBetween,
+              children: [
+                Text(
+                  progressLabel,
+                  style: EcoTypography.micro.copyWith(
+                    color: EcoColors.inkSecondary,
+                  ),
+                ),
+                if (item.isUnlocked)
+                  EcoPointsText(
+                    amount: item.rewardPoints,
+                    showPlus: true,
+                    glyphSize: 12,
+                    glyphColor: stage.primary,
+                    style: EcoTypography.micro.copyWith(color: stage.primary),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -302,7 +315,7 @@ final class const _WardrobeTab({
     final stage = EcoStageTheme.stageOf(context);
     final equipped = profile.mascot.equippedAccessoryCode;
     return ListView(
-      padding: const .fromLTRB(16, 8, 16, 24),
+      padding: const .fromLTRB(16, 12, 16, 24),
       children: [
         DecoratedBox(
           decoration: BoxDecoration(
@@ -325,20 +338,27 @@ final class const _WardrobeTab({
             ),
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 18),
         if (inventory.accessories.isEmpty)
-          const Padding(
-            padding: .symmetric(vertical: 24),
+          Padding(
+            padding: const .symmetric(vertical: 24),
             child: Center(
               child: Text(
                 'Аксессуары появятся за достижения и покупки в магазине.',
                 textAlign: .center,
-                style: EcoTypography.body,
+                style: EcoTypography.body.copyWith(
+                  color: EcoColors.inkSecondary,
+                ),
               ),
             ),
           )
-        else
+        else ...[
+          const Padding(
+            padding: .only(left: 4, bottom: 10),
+            child: Text('Аксессуары', style: EcoTypography.sectionTitle),
+          ),
           EcoGroupedSection(
+            showDividers: false,
             children: [
               for (final item in inventory.accessories)
                 _AccessoryRow(
@@ -348,6 +368,7 @@ final class const _WardrobeTab({
                 ),
             ],
           ),
+        ],
       ],
     );
   }
@@ -374,26 +395,14 @@ final class const _AccessoryRow({
       padding: const .symmetric(horizontal: 16, vertical: 14),
       child: Row(
         children: [
-          SizedBox(
-            width: 36,
-            height: 36,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: item.isUnlocked
-                    ? stage.softTint
-                    : EcoColors.surfaceMuted,
-                borderRadius: const .all(.circular(10)),
-              ),
-              child: Icon(
-                item.isUnlocked
-                    ? PhosphorIconsRegular.coatHanger
-                    : PhosphorIconsRegular.lock,
-                size: 18,
-                color: item.isUnlocked ? stage.primary : EcoColors.inkTertiary,
-              ),
-            ),
+          Icon(
+            item.isUnlocked
+                ? PhosphorIconsRegular.coatHanger
+                : PhosphorIconsRegular.lock,
+            size: 24,
+            color: item.isUnlocked ? stage.primary : EcoColors.inkTertiary,
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: .start,

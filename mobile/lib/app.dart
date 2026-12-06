@@ -346,6 +346,11 @@ final class _EcoTrackAppState()
                   _authBloc.add(const AuthLogoutRequested()),
               onLocalSessionCleared: () async =>
                   _authBloc.add(const AuthExternalLogoutObserved()),
+              onGpsTrackingChanged: (enabled, {intervalSeconds}) =>
+                  deps.mapActivityRepository.setGpsTrackingEnabled(
+                    enabled,
+                    intervalSeconds: intervalSeconds,
+                  ),
             ),
           ),
           BlocProvider<FriendsCubit>(

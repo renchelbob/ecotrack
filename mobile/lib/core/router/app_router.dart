@@ -272,8 +272,7 @@ final class AppRouter._() {
                     GoRoute(
                       path: 'equivalents',
                       parentNavigatorKey: rootKey,
-                      builder: (_, _) =>
-                          const EquivalentsDrilldownScreen(kind: 'forest'),
+                      builder: (_, _) => const EquivalentsDrilldownScreen(),
                     ),
                     GoRoute(
                       path: 'equivalents/:kind',

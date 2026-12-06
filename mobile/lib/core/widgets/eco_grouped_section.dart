@@ -5,6 +5,7 @@ final class const EcoGroupedSection({
   required final List<Widget> children,
   final EdgeInsetsGeometry? padding,
   final double dividerIndent = 16,
+  final bool showDividers = true,
   final BorderRadius borderRadius = const .all(.circular(16)),
   super.key,
 }) extends StatelessWidget {
@@ -26,7 +27,7 @@ final class const EcoGroupedSection({
             children: [
               for (var i = 0; i < visible.length; i++) ...[
                 visible[i],
-                if (i < visible.length - 1)
+                if (showDividers && i < visible.length - 1)
                   Divider(
                     height: 1,
                     thickness: 1,

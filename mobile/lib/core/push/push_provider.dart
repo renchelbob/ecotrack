@@ -32,3 +32,7 @@ abstract interface class const PushProvider() {
 
   Future<void> dispose();
 }
+
+abstract interface class const DetachedPushTokenUnregistrar() {
+  Future<String?> takeRegisteredTokenForDetachedUnregister();
+}

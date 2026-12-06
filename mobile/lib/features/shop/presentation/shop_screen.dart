@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:ecotrack_mobile/core/cache/shop_media_cache.dart';
 import 'package:ecotrack_mobile/core/error/eco_error_banner_presenter.dart';
 import 'package:ecotrack_mobile/core/theme/eco_colors.dart';
 import 'package:ecotrack_mobile/core/theme/eco_theme.dart';
@@ -20,14 +21,13 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 const String _shopApiBaseUrl = String.fromEnvironment(
   'API_BASE_URL',
   defaultValue: 'http://127.0.0.1:8000',
 );
 
-/// Resolves partner/item artwork keys into an absolute HTTP(S) image URL when
-/// the backend provides a `/media/...` path or full `http(s)://` URL.
 String? resolveShopArtworkUrl({
   required String imageAssetKey,
   String? partnerLogoAssetKey,
@@ -93,11 +93,14 @@ final class const _ShopArtwork({
       height: size,
       child: ClipRRect(
         borderRadius: radius,
-        child: Image.network(
-          url,
+        child: Image(
+          image: CachedShopImageProvider(url),
           width: size,
           height: size,
           fit: BoxFit.cover,
+          gaplessPlayback: true,
+          frameBuilder: (_, child, frame, wasSynchronouslyLoaded) =>
+              (wasSynchronouslyLoaded || frame != null) ? child : fallback,
           errorBuilder: (_, _, _) => fallback,
         ),
       ),
@@ -206,9 +209,37 @@ final class _ShopScreenState() extends State<ShopScreen> {
               const SizedBox(height: 12),
               Text(item.description, style: EcoTypography.body),
               const SizedBox(height: 8),
-              Text(
-                'Лимит: до ${EcoFormatters.formatInt(item.maxPerUserPerDay)} шт. в день',
-                style: EcoTypography.caption,
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Лимит: до ${EcoFormatters.formatInt(item.maxPerUserPerDay)} шт. в день',
+                      style: EcoTypography.caption,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  InkWell(
+                    onTap: () => unawaited(
+                      launchUrl(
+                        Uri.parse('https://google.com'),
+                        mode: .externalApplication,
+                      ),
+                    ),
+                    borderRadius: const .all(.circular(6)),
+                    child: Padding(
+                      padding: const .symmetric(horizontal: 4, vertical: 6),
+                      child: Text(
+                        'Условия акции',
+                        style: EcoTypography.caption.copyWith(
+                          color: stage.primary,
+                          fontWeight: .w600,
+                          decoration: .underline,
+                          decorationColor: stage.primary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 18),
               ElevatedButton(
@@ -448,7 +479,7 @@ class const _ShopLoadedBody({
                   crossAxisCount: 2,
                   mainAxisSpacing: 12,
                   crossAxisSpacing: 12,
-                  childAspectRatio: 0.64,
+                  childAspectRatio: 0.68,
                 ),
                 delegate: SliverChildBuilderDelegate((context, idx) {
                   final item = items[idx];
@@ -588,136 +619,117 @@ final class const _TicketCatalogCard({
               crossAxisAlignment: .stretch,
               children: [
                 Expanded(
-                  flex: 46,
+                  flex: 36,
                   child: Padding(
-                    padding: const .fromLTRB(10, 10, 10, 0),
-                    child: DecoratedBox(
-                      decoration: const BoxDecoration(
-                        color: EcoColors.surfacePlaceholder,
-                        borderRadius: .all(.circular(12)),
-                      ),
-                      child: Stack(
-                        children: [
-                          Center(
-                            child: _ShopArtwork(
-                              itemType: item.itemType,
-                              imageAssetKey: item.imageAssetKey,
-                              partnerLogoAssetKey: item.partner?.logoAssetKey,
-                              size: 52,
-                              iconSize: 26,
-                              iconColor: stage.primary,
-                              isCircular: true,
-                              fallbackBackgroundColor: EcoColors.surfacePrimary,
-                            ),
-                          ),
-                          Positioned(
-                            top: 8,
-                            left: 8,
-                            child: DecoratedBox(
-                              decoration: const BoxDecoration(
-                                color: EcoColors.inkPrimary,
-                                borderRadius: .all(.circular(999)),
-                              ),
-                              child: Padding(
-                                padding: const .symmetric(
-                                  horizontal: 9,
-                                  vertical: 4,
-                                ),
-                                child: EcoPointsText(
-                                  amount: item.pricePoints,
-                                  glyphSize: 12,
-                                  glyphColor: EcoColors.surfacePrimary,
-                                  style: EcoTypography.micro.copyWith(
-                                    color: EcoColors.surfacePrimary,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
+                    padding: const .fromLTRB(12, 8, 12, 0),
+                    child: Center(
+                      child: _ShopArtwork(
+                        itemType: item.itemType,
+                        imageAssetKey: item.imageAssetKey,
+                        partnerLogoAssetKey: item.partner?.logoAssetKey,
+                        size: 58,
+                        iconSize: 28,
+                        iconColor: stage.primary,
+                        isCircular: true,
+                        fallbackBackgroundColor: stage.softTint,
                       ),
                     ),
                   ),
                 ),
                 const Padding(
-                  padding: .symmetric(vertical: 10),
+                  padding: .symmetric(vertical: 4),
                   child: _TicketPerforationRow(),
                 ),
                 Expanded(
-                  flex: 54,
+                  flex: 64,
                   child: Padding(
-                    padding: const .fromLTRB(12, 0, 12, 12),
+                    padding: const .fromLTRB(12, 0, 8, 6),
                     child: Column(
                       crossAxisAlignment: .stretch,
                       children: [
-                        Text(
-                          overline,
-                          maxLines: 1,
-                          overflow: .ellipsis,
-                          style: EcoTypography.micro.copyWith(
-                            color: EcoColors.inkSecondary,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          item.title,
-                          maxLines: 2,
-                          overflow: .ellipsis,
-                          style: EcoTypography.bodyStrong.copyWith(
-                            fontSize: 14,
-                            height: 18 / 14,
-                          ),
-                        ),
-                        if (_isPartnerCoupon && stock != null) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            isOutOfStock
-                                ? 'Нет в наличии'
-                                : 'Осталось: ${EcoFormatters.formatInt(stock)}${EcoFormatters.nbsp}шт.',
+                        Padding(
+                          padding: const .only(right: 4),
+                          child: Text(
+                            overline,
                             maxLines: 1,
                             overflow: .ellipsis,
                             style: EcoTypography.micro.copyWith(
-                              color: isOutOfStock
-                                  ? EcoColors.error
-                                  : EcoColors.inkSecondary,
+                              color: EcoColors.inkSecondary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Padding(
+                          padding: const .only(right: 4),
+                          child: Text(
+                            item.title,
+                            maxLines: 2,
+                            overflow: .ellipsis,
+                            style: EcoTypography.bodyStrong.copyWith(
+                              fontSize: 14,
+                              height: 18 / 14,
+                            ),
+                          ),
+                        ),
+                        if (_isPartnerCoupon &&
+                            stock != null &&
+                            (isOutOfStock || stock <= 20)) ...[
+                          const SizedBox(height: 3),
+                          Padding(
+                            padding: const .only(right: 4),
+                            child: Text(
+                              isOutOfStock
+                                  ? 'Нет в наличии'
+                                  : 'Осталось ${EcoFormatters.formatInt(stock)}${EcoFormatters.nbsp}шт.',
+                              maxLines: 1,
+                              overflow: .ellipsis,
+                              style: EcoTypography.micro.copyWith(
+                                color: isOutOfStock
+                                    ? EcoColors.error
+                                    : EcoColors.inkSecondary,
+                              ),
                             ),
                           ),
                         ],
                         const Spacer(),
-                        if (cartQty > 0)
-                          _CompactTicketStepper(
-                            quantity: cartQty,
-                            canIncrement: canAddMore,
-                            onDecrement: () => onQtyChanged(cartQty - 1),
-                            onIncrement: () => onQtyChanged(cartQty + 1),
-                          )
-                        else
-                          SizedBox(
-                            height: 48,
-                            child: ElevatedButton(
-                              onPressed: isOutOfStock ? null : onAdd,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: EcoColors.inkPrimary,
-                                foregroundColor: EcoColors.surfacePrimary,
-                                minimumSize: const Size(48, 48),
-                                padding: const .symmetric(horizontal: 10),
-                                shape: const RoundedRectangleBorder(
-                                  borderRadius: .all(.circular(10)),
-                                ),
-                              ),
-                              child: Text(
-                                isOutOfStock ? 'Раскуплено' : 'В корзину',
-                                maxLines: 1,
-                                overflow: .ellipsis,
-                                style: EcoTypography.caption.copyWith(
-                                  color: isOutOfStock
-                                      ? EcoColors.inkTertiary
-                                      : EcoColors.surfacePrimary,
-                                  fontWeight: .w600,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: FittedBox(
+                                  fit: .scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: EcoPointsText(
+                                    amount: item.pricePoints,
+                                    glyphSize: 14,
+                                    glyphColor: stage.primary,
+                                    style: EcoTypography.bodyStrong.copyWith(
+                                      fontFeatures: const [.tabularFigures()],
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
+                            const SizedBox(width: 6),
+                            if (cartQty > 0)
+                              Padding(
+                                padding: const .only(right: 4),
+                                child: _CompactTicketStepper(
+                                  quantity: cartQty,
+                                  canIncrement: canAddMore,
+                                  stage: stage,
+                                  onDecrement: () => onQtyChanged(cartQty - 1),
+                                  onIncrement: () => onQtyChanged(cartQty + 1),
+                                ),
+                              )
+                            else
+                              _CompactAddButton(
+                                enabled: !isOutOfStock,
+                                onTap: onAdd,
+                              ),
+                          ],
+                        ),
                       ],
                     ),
                   ),
@@ -731,58 +743,127 @@ final class const _TicketCatalogCard({
   }
 }
 
+final class const _CompactAddButton({
+  required final bool enabled,
+  required final VoidCallback onTap,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    enabled: enabled,
+    label: 'Добавить в корзину',
+    child: SizedBox(
+      width: 44,
+      height: 44,
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        borderRadius: const .all(.circular(10)),
+        child: Center(
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: DecoratedBox(
+              decoration: const BoxDecoration(
+                color: EcoColors.surfaceMuted,
+                borderRadius: .all(.circular(10)),
+              ),
+              child: Center(
+                child: Icon(
+                  PhosphorIconsRegular.plus,
+                  size: 18,
+                  color: enabled ? EcoColors.inkPrimary : EcoColors.inkTertiary,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 final class const _CompactTicketStepper({
   required final int quantity,
   required final bool canIncrement,
+  required final EcoStage stage,
   required final VoidCallback onDecrement,
   required final VoidCallback onIncrement,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SizedBox(
-    height: 48,
-    child: DecoratedBox(
-      decoration: const BoxDecoration(
-        color: EcoColors.surfaceMuted,
-        borderRadius: .all(.circular(10)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: InkWell(
-              onTap: onDecrement,
-              borderRadius: const .horizontal(left: .circular(10)),
-              child: Center(
-                child: Icon(
-                  quantity == 1
-                      ? PhosphorIconsRegular.trash
-                      : PhosphorIconsRegular.minus,
-                  size: 16,
-                  color: EcoColors.inkPrimary,
+    height: 44,
+    child: Stack(
+      alignment: Alignment.center,
+      children: [
+        Positioned.fill(
+          top: 4,
+          bottom: 4,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: stage.softTint,
+              borderRadius: const .all(.circular(10)),
+            ),
+          ),
+        ),
+        Row(
+          mainAxisSize: .min,
+          children: [
+            Semantics(
+              button: true,
+              label: 'Уменьшить количество',
+              child: InkWell(
+                onTap: onDecrement,
+                borderRadius: const .horizontal(left: .circular(10)),
+                child: SizedBox(
+                  width: 28,
+                  height: 44,
+                  child: Center(
+                    child: Icon(
+                      PhosphorIconsRegular.minus,
+                      size: 14,
+                      color: stage.primary,
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
-          Text(
-            EcoFormatters.formatInt(quantity),
-            style: EcoTypography.bodyStrong,
-          ),
-          Expanded(
-            child: InkWell(
-              onTap: canIncrement ? onIncrement : null,
-              borderRadius: const .horizontal(right: .circular(10)),
-              child: Center(
-                child: Icon(
-                  PhosphorIconsRegular.plus,
-                  size: 16,
-                  color: canIncrement
-                      ? EcoColors.inkPrimary
-                      : EcoColors.inkTertiary,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 18),
+              child: Text(
+                EcoFormatters.formatInt(quantity),
+                textAlign: .center,
+                style: EcoTypography.bodyStrong.copyWith(
+                  fontSize: 13,
+                  color: stage.primary,
+                  fontFeatures: const [.tabularFigures()],
                 ),
               ),
             ),
-          ),
-        ],
-      ),
+            Semantics(
+              button: true,
+              enabled: canIncrement,
+              label: 'Увеличить количество',
+              child: InkWell(
+                onTap: canIncrement ? onIncrement : null,
+                borderRadius: const .horizontal(right: .circular(10)),
+                child: SizedBox(
+                  width: 28,
+                  height: 44,
+                  child: Center(
+                    child: Icon(
+                      PhosphorIconsRegular.plus,
+                      size: 14,
+                      color: canIncrement
+                          ? stage.primary
+                          : EcoColors.inkTertiary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
     ),
   );
 }
@@ -896,17 +977,21 @@ final class _CartScreenState() extends State<CartScreen> {
               title: const Text('Корзина'),
               actions: [
                 if (cart.isNotEmpty)
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      minWidth: 48,
-                      minHeight: 48,
-                    ),
-                    child: IconButton(
+                  Padding(
+                    padding: const .only(right: 8),
+                    child: TextButton(
                       onPressed: () => unawaited(_confirmClearCart(bloc)),
-                      tooltip: 'Очистить корзину',
-                      icon: const Icon(
-                        PhosphorIconsRegular.trash,
-                        color: EcoColors.inkPrimary,
+                      style: TextButton.styleFrom(
+                        foregroundColor: EcoColors.inkSecondary,
+                        minimumSize: const Size(48, 48),
+                        padding: const .symmetric(horizontal: 12),
+                      ),
+                      child: Text(
+                        'Удалить всё',
+                        style: EcoTypography.caption.copyWith(
+                          color: EcoColors.inkSecondary,
+                          fontWeight: .w600,
+                        ),
                       ),
                     ),
                   ),
@@ -955,7 +1040,7 @@ final class _CartScreenState() extends State<CartScreen> {
                                   ),
                                   const SizedBox(width: 6),
                                   EcoPointsText(
-                                    prefix: 'Нехватка ',
+                                    prefix: 'Не хватает ',
                                     amount: deficit,
                                     glyphSize: 14,
                                     glyphColor: EcoColors.error,
@@ -1101,6 +1186,21 @@ final class const _CartLineRow({
   required final EcoStage stage,
   required final ValueChanged<int> onQtyChanged,
 }) extends StatelessWidget {
+  bool _titleContainsSubtitle(String title, String subtitle) {
+    final normTitle = title.toLowerCase().replaceAll(RegExp('[«»"\']'), '');
+    final normSub = subtitle.trim().toLowerCase().replaceAll(
+      RegExp('[«»"\']'),
+      '',
+    );
+    if (normSub.isEmpty) return true;
+    if (normTitle.contains(normSub)) return true;
+    if (normSub.length >= 5) {
+      final stem = normSub.substring(0, normSub.length - 1);
+      if (normTitle.contains(stem)) return true;
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
     final stock = line.item.stockQuantity;
@@ -1109,6 +1209,9 @@ final class const _CartLineRow({
         : math.min(line.item.maxPerUserPerDay, stock);
     final isOutOfStock = stock != null && stock <= 0;
     final lineTotal = line.item.pricePoints * line.quantity;
+    final subtitle = (line.item.partner?.name ?? line.item.itemType.labelRu)
+        .trim();
+    final showSubtitle = !_titleContainsSubtitle(line.item.title, subtitle);
 
     return Padding(
       padding: const .all(14),
@@ -1133,13 +1236,15 @@ final class const _CartLineRow({
                   overflow: .ellipsis,
                   style: EcoTypography.bodyStrong,
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  line.item.partner?.name ?? line.item.itemType.labelRu,
-                  maxLines: 1,
-                  overflow: .ellipsis,
-                  style: EcoTypography.caption,
-                ),
+                if (showSubtitle) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: .ellipsis,
+                    style: EcoTypography.caption,
+                  ),
+                ],
                 const SizedBox(height: 4),
                 EcoPointsText(
                   amount: line.quantity > 1 ? lineTotal : line.item.pricePoints,

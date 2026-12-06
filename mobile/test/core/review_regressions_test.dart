@@ -1959,11 +1959,14 @@ void main() {
           accessToken: 'acc-1',
           refreshToken: 'ref-12345678901234567890123456789012',
         );
-        final logoutGate = Completer<void>();
+        final cleanupGate = Completer<void>();
+        final remoteLogoutCalled = Completer<void>();
         final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:8000'))
           ..httpClientAdapter = _FakeAdapter((options) async {
             if (options.path.contains('/auth/logout')) {
-              await logoutGate.future;
+              if (!remoteLogoutCalled.isCompleted) {
+                remoteLogoutCalled.complete();
+              }
               return ResponseBody.fromString('', 204);
             }
             return _jsonResponseBody(200, _testUserProfile().toJson());
@@ -1987,6 +1990,7 @@ void main() {
           profileRepo,
           onSessionCleared: () async {
             sessionClearedCount += 1;
+            await cleanupGate.future;
           },
         );
         addTearDown(bloc.close);
@@ -1999,12 +2003,12 @@ void main() {
         bloc.add(const AuthForceLogoutRequested());
         await Future<void>.delayed(const Duration(milliseconds: 20));
 
-        // Force logout must wait on the in-flight logout cleanup rather than emitting early.
         expect(bloc.state, isA<AuthAuthenticated>());
         expect(sessionClearedCount, equals(1));
 
-        logoutGate.complete();
+        cleanupGate.complete();
         await bloc.stream.firstWhere((s) => s is AuthUnauthenticated);
+        await remoteLogoutCalled.future;
         expect(sessionClearedCount, equals(1));
         expect(await tokenStore.getAccessToken(), isNull);
       });

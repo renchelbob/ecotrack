@@ -121,7 +121,7 @@ final class const AppDependencies({
       db: db,
       outboxDispatcher: outbox,
       stepBridge: stepBridge,
-    );
+    )..initializeCommunicationPort();
     final pushProvider =
         overridePushProvider ?? FcmPushProvider(dioClient: dioClient);
 

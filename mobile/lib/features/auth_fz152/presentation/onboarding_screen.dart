@@ -5,7 +5,6 @@ import 'package:ecotrack_mobile/core/error/eco_error_banner_presenter.dart';
 import 'package:ecotrack_mobile/core/theme/eco_colors.dart';
 import 'package:ecotrack_mobile/core/theme/eco_theme.dart';
 import 'package:ecotrack_mobile/core/theme/eco_typography.dart';
-import 'package:ecotrack_mobile/core/widgets/eco_grouped_section.dart';
 import 'package:ecotrack_mobile/core/widgets/eco_points_text.dart';
 import 'package:ecotrack_mobile/features/auth_fz152/domain/auth_models.dart';
 import 'package:ecotrack_mobile/features/auth_fz152/presentation/auth_bloc.dart';
@@ -215,7 +214,7 @@ final class const _OnboardingStepOne({
     child: SafeArea(
       child: LayoutBuilder(
         builder: (context, constraints) => SingleChildScrollView(
-          padding: const .fromLTRB(16, 16, 16, 20),
+          padding: const .fromLTRB(20, 16, 20, 20),
           child: ConstrainedBox(
             constraints: BoxConstraints(
               minHeight: math.max(0.0, constraints.maxHeight - 36),
@@ -229,7 +228,7 @@ final class const _OnboardingStepOne({
                       Expanded(
                         child: Text(
                           'EcoTrack',
-                          style: EcoTypography.sectionTitle.copyWith(
+                          style: EcoTypography.displayHero.copyWith(
                             color: EcoStage.stage0.primary,
                           ),
                         ),
@@ -237,11 +236,11 @@ final class const _OnboardingStepOne({
                       _SkipStepButton(onPressed: onSkip),
                     ],
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 16),
                   Center(
                     child: SizedBox(
-                      width: 210,
-                      height: 210,
+                      width: 204,
+                      height: 204,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           color: EcoStage.stage0.softTint,
@@ -251,18 +250,19 @@ final class const _OnboardingStepOne({
                           child: _MascotArt(
                             mascotBuilder: mascotBuilder,
                             moodWire: 'happy',
-                            size: 184,
+                            size: 178,
                           ),
                         ),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 22),
                   const Text(
-                    'Шагайте по городу —\nкопите эко-вклад',
-                    style: EcoTypography.displayHero,
+                    'Шагайте по городу — копите эко-вклад',
+                    textAlign: .center,
+                    style: EcoTypography.headline,
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 24),
                   const _BenefitsSection(),
                   const Spacer(),
                   const SizedBox(height: 20),
@@ -281,16 +281,19 @@ final class const _OnboardingStepOne({
 
 final class const _BenefitsSection() extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => const EcoGroupedSection(
+  Widget build(BuildContext context) => const Column(
+    crossAxisAlignment: .stretch,
     children: [
       _BenefitRow(
-        icon: PhosphorIconsRegular.plant,
+        icon: PhosphorIconsRegular.leaf,
         title: 'Сокращайте углеродный след',
       ),
+      SizedBox(height: 14),
       _BenefitRow(
         icon: PhosphorIconsRegular.footprints,
         title: 'Закрепляйте экопривычки',
       ),
+      SizedBox(height: 14),
       _BenefitRow(
         icon: PhosphorIconsRegular.ticket,
         title: 'Получайте бонусы от партнёров',
@@ -305,25 +308,61 @@ final class const _BenefitRow({
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const .symmetric(horizontal: 16, vertical: 14),
+    padding: const .symmetric(horizontal: 4, vertical: 2),
     child: Row(
       children: [
         SizedBox(
-          width: 34,
-          height: 34,
+          width: 40,
+          height: 40,
           child: DecoratedBox(
             decoration: BoxDecoration(
               color: EcoStage.stage0.softTint,
-              borderRadius: const .all(.circular(10)),
+              shape: .circle,
             ),
-            child: Icon(icon, size: 18, color: EcoStage.stage0.primary),
+            child: Center(
+              child: Icon(icon, size: 20, color: EcoStage.stage0.primary),
+            ),
           ),
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: 14),
         Expanded(child: Text(title, style: EcoTypography.bodyStrong)),
       ],
     ),
   );
+}
+
+const Color _sagePanelFill = Color(0xFFE0EAE3);
+const Color _sagePanelBorder = Color(0xFFCEDCD2);
+const Color _oauthDisabledFill = Color(0xFFF3F6F4);
+
+final class const _HalfCapsuleBlock({
+  required final bool anchorRight,
+  required final Color backgroundColor,
+  required final Widget child,
+  final Color borderColor = EcoColors.borderHairline,
+  final EdgeInsets padding = const .symmetric(horizontal: 20, vertical: 16),
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final radius = anchorRight
+        ? const BorderRadius.horizontal(left: .circular(28))
+        : const BorderRadius.horizontal(right: .circular(28));
+    final margin = anchorRight
+        ? const EdgeInsets.only(left: 24)
+        : const EdgeInsets.only(right: 24);
+
+    return Padding(
+      padding: margin,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: backgroundColor,
+          borderRadius: radius,
+          border: .fromBorderSide(BorderSide(color: borderColor)),
+        ),
+        child: Padding(padding: padding, child: child),
+      ),
+    );
+  }
 }
 
 final class const _OnboardingStepTwo({
@@ -342,7 +381,7 @@ final class const _OnboardingStepTwo({
     child: SafeArea(
       child: LayoutBuilder(
         builder: (context, constraints) => SingleChildScrollView(
-          padding: const .fromLTRB(16, 16, 16, 20),
+          padding: const .fromLTRB(0, 16, 0, 20),
           child: ConstrainedBox(
             constraints: BoxConstraints(
               minHeight: math.max(0.0, constraints.maxHeight - 36),
@@ -351,45 +390,48 @@ final class const _OnboardingStepTwo({
               child: Column(
                 crossAxisAlignment: .stretch,
                 children: [
-                  Row(
-                    mainAxisAlignment: .spaceBetween,
-                    children: [
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: EcoStage.stage0.softTint,
-                          borderRadius: const .all(.circular(999)),
-                        ),
-                        child: Padding(
-                          padding: const .symmetric(
-                            horizontal: 10,
-                            vertical: 6,
+                  Padding(
+                    padding: const .symmetric(horizontal: 20),
+                    child: Row(
+                      mainAxisAlignment: .spaceBetween,
+                      children: [
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: EcoStage.stage0.softTint,
+                            borderRadius: const .all(.circular(999)),
                           ),
-                          child: Row(
-                            mainAxisSize: .min,
-                            children: [
-                              Icon(
-                                PhosphorIconsRegular.footprints,
-                                size: 15,
-                                color: EcoStage.stage0.primary,
-                              ),
-                              const SizedBox(width: 6),
-                              Icon(
-                                PhosphorIconsRegular.path,
-                                size: 15,
-                                color: EcoStage.stage0.primary,
-                              ),
-                            ],
+                          child: Padding(
+                            padding: const .symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            child: Row(
+                              mainAxisSize: .min,
+                              children: [
+                                Icon(
+                                  PhosphorIconsRegular.footprints,
+                                  size: 15,
+                                  color: EcoStage.stage0.primary,
+                                ),
+                                const SizedBox(width: 6),
+                                Icon(
+                                  PhosphorIconsRegular.path,
+                                  size: 15,
+                                  color: EcoStage.stage0.primary,
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                      _SkipStepButton(onPressed: onSkip),
-                    ],
+                        _SkipStepButton(onPressed: onSkip),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 16),
                   Center(
                     child: SizedBox(
-                      width: 148,
-                      height: 148,
+                      width: 204,
+                      height: 204,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           color: EcoStage.stage0.softTint,
@@ -399,102 +441,159 @@ final class const _OnboardingStepTwo({
                           child: _MascotArt(
                             mascotBuilder: mascotBuilder,
                             moodWire: 'neutral',
-                            size: 128,
+                            size: 178,
                           ),
                         ),
                       ),
                     ),
                   ),
                   const SizedBox(height: 18),
-                  const Text(
-                    'Точный учёт без ручного ввода',
-                    style: EcoTypography.headline,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Шаги считываются автоматически с датчиков смартфона. Включите GPS, чтобы отмечать заменённый транспорт на карте с максимальной точностью.',
-                    style: EcoTypography.body.copyWith(
-                      color: EcoColors.inkSecondary,
+                  const Padding(
+                    padding: .symmetric(horizontal: 20),
+                    child: Text(
+                      'Точный учёт без ручного ввода',
+                      style: EcoTypography.headline,
                     ),
                   ),
-                  const SizedBox(height: 18),
-                  EcoGroupedSection(
-                    children: [
-                      Padding(
-                        padding: const .all(16),
-                        child: Column(
-                          crossAxisAlignment: .stretch,
+                  const SizedBox(height: 14),
+                  _HalfCapsuleBlock(
+                    anchorRight: true,
+                    backgroundColor: EcoColors.surfacePrimary,
+                    child: Column(
+                      crossAxisAlignment: .stretch,
+                      children: [
+                        Row(
                           children: [
-                            const Text(
-                              'Доступ к датчику шагов',
-                              style: EcoTypography.bodyStrong,
-                            ),
-                            const SizedBox(height: 4),
-                            const Text(
-                              'Нужен для автоматического начисления эко-баллов',
-                              style: EcoTypography.caption,
-                            ),
-                            const SizedBox(height: 12),
                             SizedBox(
-                              height: 48,
-                              child: OutlinedButton.icon(
-                                onPressed: onRequestSteps,
-                                style: OutlinedButton.styleFrom(
-                                  backgroundColor: stepsGranted
-                                      ? EcoStage.stage0.softTint
-                                      : EcoColors.surfaceMuted,
-                                  foregroundColor: stepsGranted
-                                      ? EcoStage.stage0.primary
-                                      : EcoColors.inkPrimary,
-                                  side: .none,
-                                  shape: const RoundedRectangleBorder(
-                                    borderRadius: .all(.circular(12)),
+                              width: 34,
+                              height: 34,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: EcoStage.stage0.softTint,
+                                  shape: .circle,
+                                ),
+                                child: Center(
+                                  child: Icon(
+                                    PhosphorIconsRegular.footprints,
+                                    size: 18,
+                                    color: EcoStage.stage0.primary,
                                   ),
-                                ),
-                                icon: Icon(
-                                  stepsGranted
-                                      ? PhosphorIconsFill.checkCircle
-                                      : PhosphorIconsRegular.footprints,
-                                  size: 18,
-                                ),
-                                label: Text(
-                                  stepsGranted
-                                      ? 'Доступ разрешён'
-                                      : 'Запросить доступ',
                                 ),
                               ),
                             ),
-                            if (stepsError case final err? when !stepsGranted)
-                              Padding(
-                                padding: const .only(top: 8),
-                                child: Text(
-                                  err,
-                                  style: EcoTypography.caption.copyWith(
-                                    color: EcoColors.error,
-                                  ),
-                                ),
+                            const SizedBox(width: 10),
+                            const Expanded(
+                              child: Text(
+                                'Учёт шагов с датчиков',
+                                style: EcoTypography.sectionTitle,
                               ),
+                            ),
                           ],
                         ),
-                      ),
-                      Padding(
-                        padding: const .all(16),
-                        child: Row(
+                        const SizedBox(height: 8),
+                        Text(
+                          'Шаги считываются автоматически и сразу начисляют эко-баллы.',
+                          style: EcoTypography.caption.copyWith(
+                            color: EcoColors.inkSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Align(
+                          alignment: .centerLeft,
+                          child: SizedBox(
+                            height: 44,
+                            child: OutlinedButton.icon(
+                              onPressed: onRequestSteps,
+                              style: OutlinedButton.styleFrom(
+                                backgroundColor: stepsGranted
+                                    ? EcoStage.stage0.softTint
+                                    : EcoColors.surfaceMuted,
+                                foregroundColor: stepsGranted
+                                    ? EcoStage.stage0.primary
+                                    : EcoColors.inkPrimary,
+                                side: .none,
+                                padding: const .symmetric(horizontal: 16),
+                                shape: const RoundedRectangleBorder(
+                                  borderRadius: .all(.circular(999)),
+                                ),
+                              ),
+                              icon: Icon(
+                                stepsGranted
+                                    ? PhosphorIconsFill.checkCircle
+                                    : PhosphorIconsRegular.footprints,
+                                size: 17,
+                              ),
+                              label: Text(
+                                stepsGranted
+                                    ? 'Доступ разрешён'
+                                    : 'Подключить шагомер',
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (stepsError case final err? when !stepsGranted)
+                          Padding(
+                            padding: const .only(top: 8),
+                            child: Text(
+                              err,
+                              style: EcoTypography.caption.copyWith(
+                                color: EcoColors.error,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  _HalfCapsuleBlock(
+                    anchorRight: false,
+                    backgroundColor: _sagePanelFill,
+                    borderColor: _sagePanelBorder,
+                    child: Column(
+                      crossAxisAlignment: .stretch,
+                      children: [
+                        Row(
+                          children: [
+                            SizedBox(
+                              width: 34,
+                              height: 34,
+                              child: DecoratedBox(
+                                decoration: const BoxDecoration(
+                                  color: EcoColors.surfacePrimary,
+                                  shape: .circle,
+                                ),
+                                child: Center(
+                                  child: Icon(
+                                    PhosphorIconsRegular.path,
+                                    size: 18,
+                                    color: EcoStage.stage0.primary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            const Expanded(
+                              child: Text(
+                                'Маршруты и транспорт',
+                                style: EcoTypography.sectionTitle,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Отмечайте заменённый транспорт точнее. Без GPS расчёт идёт по шагам.',
+                          style: EcoTypography.caption.copyWith(
+                            color: EcoColors.inkSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
                           children: [
                             const Expanded(
-                              child: Column(
-                                crossAxisAlignment: .start,
-                                children: [
-                                  Text(
-                                    'Фоновая запись маршрута GPS (опционально)',
-                                    style: EcoTypography.bodyStrong,
-                                  ),
-                                  SizedBox(height: 4),
-                                  Text(
-                                    'Без GPS эковклад рассчитывается по базовому профилю пеших прогулок',
-                                    style: EcoTypography.caption,
-                                  ),
-                                ],
+                              child: Text(
+                                'Записывать GPS',
+                                style: EcoTypography.bodyStrong,
                               ),
                             ),
                             const SizedBox(width: 12),
@@ -506,14 +605,20 @@ final class const _OnboardingStepTwo({
                             ),
                           ],
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                   const Spacer(),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 16),
                   const _OnboardingDots(activeIndex: 1),
                   const SizedBox(height: 16),
-                  _OnboardingPrimaryButton(label: 'Далее', onPressed: onNext),
+                  Padding(
+                    padding: const .symmetric(horizontal: 20),
+                    child: _OnboardingPrimaryButton(
+                      label: 'Далее',
+                      onPressed: onNext,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -560,90 +665,61 @@ final class const _OnboardingStepThree({
         AuthError() => null,
       };
       final anyLoading = authState is AuthAuthenticating;
+      final bottomInset = MediaQuery.paddingOf(context).bottom;
 
       return ColoredBox(
         color: EcoColors.canvas,
         child: SafeArea(
+          bottom: false,
           child: LayoutBuilder(
             builder: (context, constraints) => SingleChildScrollView(
-              padding: const .fromLTRB(16, 16, 16, 20),
               child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  minHeight: math.max(0.0, constraints.maxHeight - 36),
-                ),
+                constraints: BoxConstraints(minHeight: constraints.maxHeight),
                 child: IntrinsicHeight(
                   child: Column(
                     crossAxisAlignment: .stretch,
                     children: [
-                      const Text(
-                        'Забота о природе приносит пользу и подарки',
-                        style: EcoTypography.headline,
+                      const SizedBox(height: 20),
+                      const Padding(
+                        padding: .symmetric(horizontal: 20),
+                        child: Text(
+                          'Забота о природе приносит пользу и подарки',
+                          style: EcoTypography.headline,
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      const _HalfCapsuleBlock(
+                        anchorRight: false,
+                        backgroundColor: EcoColors.surfacePrimary,
+                        padding: .fromLTRB(20, 20, 24, 20),
+                        child: Text(
+                          'Виртуальный зверёк растёт и развивается вместе с вашими успехами',
+                          style: EcoTypography.bodyStrong,
+                        ),
                       ),
                       const SizedBox(height: 14),
-                      Row(
-                        children: [
-                          _StepThreeMascotCircle(mascotBuilder: mascotBuilder),
-                          const SizedBox(width: 14),
-                          const Expanded(
-                            child: Column(
-                              crossAxisAlignment: .start,
-                              children: [
-                                _StartBonusBadge(),
-                                SizedBox(height: 10),
-                                Text(
-                                  'Бонусы начисляются сразу после входа и первых шагов.',
-                                  style: EcoTypography.caption,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+                      const _HalfCapsuleBlock(
+                        anchorRight: true,
+                        backgroundColor: _sagePanelFill,
+                        borderColor: _sagePanelBorder,
+                        padding: .fromLTRB(24, 20, 20, 20),
+                        child: Text(
+                          'Обменивайте накопленные баллы на скидки и промокоды от наших партнёров',
+                          style: EcoTypography.bodyStrong,
+                        ),
                       ),
-                      const SizedBox(height: 16),
-                      const EcoGroupedSection(
-                        children: [
-                          _BenefitRow(
-                            icon: PhosphorIconsRegular.pawPrint,
-                            title: 'Виртуальный зверёк растёт и развивается вместе с вашими успехами',
-                          ),
-                          _BenefitRow(
-                            icon: PhosphorIconsRegular.gift,
-                            title: 'Обменивайте накопленные баллы на скидки и промокоды от наших партнёров',
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-                      _ConsentBox(
-                        accepted: consentAccepted,
-                        onChanged: onConsentChanged,
-                        onReadPolicy: onReadPolicy,
-                      ),
-                      const Spacer(),
-                      const SizedBox(height: 14),
-                      const _OnboardingDots(activeIndex: 2),
-                      const SizedBox(height: 14),
-                      _OAuthProviderButton(
-                        label: 'Войти через Яндекс ID',
-                        provider: .yandex,
-                        enabled: consentAccepted && !anyLoading,
-                        isLoading: loadingProvider == .yandex,
-                        onPressed: () => onSelectProvider(.yandex),
-                      ),
-                      const SizedBox(height: 8),
-                      _OAuthProviderButton(
-                        label: 'Войти через VK ID',
-                        provider: .vk,
-                        enabled: consentAccepted && !anyLoading,
-                        isLoading: loadingProvider == .vk,
-                        onPressed: () => onSelectProvider(.vk),
-                      ),
-                      const SizedBox(height: 8),
-                      _OAuthProviderButton(
-                        label: 'Войти через Google',
-                        provider: .google,
-                        enabled: consentAccepted && !anyLoading,
-                        isLoading: loadingProvider == .google,
-                        onPressed: () => onSelectProvider(.google),
+                      const SizedBox(height: 18),
+                      Expanded(
+                        child: _StepThreeLowerZone(
+                          mascotBuilder: mascotBuilder,
+                          consentAccepted: consentAccepted,
+                          anyLoading: anyLoading,
+                          loadingProvider: loadingProvider,
+                          bottomInset: bottomInset,
+                          onConsentChanged: onConsentChanged,
+                          onReadPolicy: onReadPolicy,
+                          onSelectProvider: onSelectProvider,
+                        ),
                       ),
                     ],
                   ),
@@ -657,31 +733,161 @@ final class const _OnboardingStepThree({
   );
 }
 
+final class const _StepThreeLowerZone({
+  required final MascotWidgetBuilder? mascotBuilder,
+  required final bool consentAccepted,
+  required final bool anyLoading,
+  required final AuthProviderType? loadingProvider,
+  required final double bottomInset,
+  required final ValueChanged<bool> onConsentChanged,
+  required final VoidCallback onReadPolicy,
+  required final ValueChanged<AuthProviderType> onSelectProvider,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Stack(
+    children: [
+      const Positioned.fill(
+        child: CustomPaint(painter: _StepThreeBackdropPainter()),
+      ),
+      Column(
+        crossAxisAlignment: .stretch,
+        children: [
+          Padding(
+            padding: const .symmetric(horizontal: 20),
+            child: Row(
+              crossAxisAlignment: .start,
+              children: [
+                _StepThreeMascotCircle(mascotBuilder: mascotBuilder),
+                const SizedBox(width: 14),
+                const Expanded(
+                  child: Padding(
+                    padding: .only(top: 76),
+                    child: Column(
+                      crossAxisAlignment: .start,
+                      children: [
+                        _StartBonusBadge(),
+                        SizedBox(height: 6),
+                        Text(
+                          'После входа и первых шагов',
+                          style: EcoTypography.caption,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+          const Spacer(flex: 2),
+          Padding(
+            padding: const .symmetric(horizontal: 20),
+            child: _ConsentBox(
+              accepted: consentAccepted,
+              onChanged: onConsentChanged,
+              onReadPolicy: onReadPolicy,
+            ),
+          ),
+          const SizedBox(height: 16),
+          const Spacer(),
+          const _OnboardingDots(
+            activeIndex: 2,
+            inactiveColor: EcoColors.surfacePrimary,
+          ),
+          const SizedBox(height: 16),
+          const Spacer(),
+          Padding(
+            padding: const .symmetric(horizontal: 20),
+            child: Column(
+              crossAxisAlignment: .stretch,
+              children: [
+                _OAuthProviderButton(
+                  label: 'Войти через VK ID',
+                  logo: .vk,
+                  enabled: consentAccepted && !anyLoading,
+                  isLoading: loadingProvider == .vk,
+                  onPressed: () => onSelectProvider(.vk),
+                ),
+                const SizedBox(height: 10),
+                _OAuthProviderButton(
+                  label: 'Войти через Google',
+                  logo: .google,
+                  enabled: consentAccepted && !anyLoading,
+                  isLoading: loadingProvider == .google,
+                  onPressed: () => onSelectProvider(.google),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(height: 20 + bottomInset),
+        ],
+      ),
+    ],
+  );
+}
+
+final class const _StepThreeBackdropPainter() extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    const leftY = 92.0;
+    const rightY = 28.0;
+    final curveStart = math.min(w * 0.28, 112.0);
+    final curveEnd = math.min(w, 330.0);
+    final cp1X = curveStart + (curveEnd - curveStart) * 0.32;
+    final cp2X = curveStart + (curveEnd - curveStart) * 0.42;
+
+    final topCurve = Path()
+      ..moveTo(0, leftY)
+      ..lineTo(curveStart, leftY)
+      ..cubicTo(cp1X, leftY, cp2X, rightY, curveEnd, rightY)
+      ..lineTo(w, rightY);
+
+    final fillPath = Path.from(topCurve)
+      ..lineTo(w, h)
+      ..lineTo(0, h)
+      ..close();
+
+    canvas
+      ..drawPath(fillPath, Paint()..color = _sagePanelFill)
+      ..drawPath(
+        topCurve,
+        Paint()
+          ..color = _sagePanelBorder
+          ..style = .stroke
+          ..strokeWidth = 1,
+      );
+  }
+
+  @override
+  bool shouldRepaint(covariant _StepThreeBackdropPainter oldDelegate) => false;
+}
+
 final class const _StepThreeMascotCircle({
   required final MascotWidgetBuilder? mascotBuilder,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SizedBox(
-    width: 132,
-    height: 132,
+    width: 160,
+    height: 160,
     child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: EcoStage.stage0.softTint,
+      decoration: const BoxDecoration(
+        color: EcoColors.surfacePrimary,
         shape: .circle,
+        border: .fromBorderSide(
+          BorderSide(color: _sagePanelBorder, width: 1.5),
+        ),
       ),
       child: Stack(
         alignment: .center,
         children: [
-          Positioned(
-            left: 8,
-            bottom: 4,
-            child: _MascotArt(
-              mascotBuilder: mascotBuilder,
-              moodWire: 'happy',
-              size: 112,
-            ),
+          _MascotArt(
+            mascotBuilder: mascotBuilder,
+            moodWire: 'happy',
+            size: 134,
           ),
-          const Positioned(right: 8, bottom: 10, child: _PercentGiftBadge()),
+          const Positioned(right: 10, bottom: 14, child: _PercentGiftBadge()),
         ],
       ),
     ),
@@ -691,17 +897,18 @@ final class const _StepThreeMascotCircle({
 final class const _StartBonusBadge() extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: EcoStage.stage0.softTint,
-      borderRadius: const .all(.circular(999)),
+    decoration: const BoxDecoration(
+      color: EcoColors.surfacePrimary,
+      borderRadius: .all(.circular(999)),
+      border: .fromBorderSide(BorderSide(color: _sagePanelBorder)),
     ),
     child: Padding(
-      padding: const .symmetric(horizontal: 12, vertical: 7),
+      padding: const .symmetric(horizontal: 11, vertical: 6),
       child: EcoPointsText(
         amount: 100,
         showPlus: true,
         suffix: 'за старт',
-        glyphSize: 15,
+        glyphSize: 14,
         glyphColor: EcoStage.stage0.primary,
         style: EcoTypography.caption.copyWith(
           color: EcoStage.stage0.primary,
@@ -715,22 +922,34 @@ final class const _StartBonusBadge() extends StatelessWidget {
 final class const _PercentGiftBadge() extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SizedBox(
-    width: 36,
-    height: 36,
+    width: 40,
+    height: 32,
     child: DecoratedBox(
       decoration: BoxDecoration(
-        color: EcoColors.surfacePrimary,
+        color: EcoStage.stage0.softTint,
         borderRadius: const .all(.circular(10)),
-        border: .fromBorderSide(BorderSide(color: EcoStage.stage0.primary)),
-      ),
-      child: Center(
-        child: Text(
-          '%',
-          style: EcoTypography.bodyStrong.copyWith(
-            color: EcoStage.stage0.primary,
-            fontWeight: .w700,
-          ),
+        border: .fromBorderSide(
+          BorderSide(color: EcoStage.stage0.primary, width: 1.2),
         ),
+      ),
+      child: Row(
+        mainAxisAlignment: .center,
+        children: [
+          Icon(
+            PhosphorIconsRegular.gift,
+            size: 14,
+            color: EcoStage.stage0.primary,
+          ),
+          const SizedBox(width: 2),
+          Text(
+            '%',
+            style: EcoTypography.caption.copyWith(
+              color: EcoStage.stage0.primary,
+              fontWeight: .w700,
+              height: 1.0,
+            ),
+          ),
+        ],
       ),
     ),
   );
@@ -767,25 +986,18 @@ final class _ConsentBoxState() extends State<_ConsentBox> {
   }
 
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: EcoColors.surfacePrimary,
-      borderRadius: const .all(.circular(16)),
-      border: .fromBorderSide(
-        BorderSide(
-          color: widget.accepted
-              ? EcoStage.stage0.primary
-              : EcoColors.borderHairline,
-        ),
-      ),
+  Widget build(BuildContext context) => Material(
+    color: EcoColors.surfacePrimary,
+    shape: const RoundedRectangleBorder(
+      borderRadius: .all(.circular(14)),
+      side: BorderSide(color: _sagePanelBorder),
     ),
+    clipBehavior: .antiAlias,
     child: InkWell(
       onTap: () => widget.onChanged(!widget.accepted),
-      borderRadius: const .all(.circular(16)),
       child: Padding(
-        padding: const .fromLTRB(6, 10, 14, 10),
+        padding: const .fromLTRB(4, 2, 14, 2),
         child: Row(
-          crossAxisAlignment: .start,
           children: [
             SizedBox(
               width: 48,
@@ -796,31 +1008,26 @@ final class _ConsentBoxState() extends State<_ConsentBox> {
                 onChanged: (v) => widget.onChanged(v ?? false),
               ),
             ),
-            const SizedBox(width: 4),
+            const SizedBox(width: 2),
             Expanded(
-              child: Padding(
-                padding: const .only(top: 6),
-                child: Text.rich(
-                  TextSpan(
-                    style: EcoTypography.caption.copyWith(
-                      color: EcoColors.inkPrimary,
-                    ),
-                    children: [
-                      const TextSpan(text: 'Я принимаю '),
-                      TextSpan(
-                        text: 'Политику конфиденциальности',
-                        recognizer: _policyTap,
-                        style: EcoTypography.caption.copyWith(
-                          color: EcoStage.stage0.primary,
-                          fontWeight: .w600,
-                          decoration: TextDecoration.underline,
-                        ),
-                      ),
-                      const TextSpan(
-                        text: ' и даю согласие на обработку персональных данных (включая показатели активности и геопозицию) согласно 152-ФЗ РФ.',
-                      ),
-                    ],
+              child: Text.rich(
+                TextSpan(
+                  style: EcoTypography.caption.copyWith(
+                    color: EcoColors.inkPrimary,
                   ),
+                  children: [
+                    const TextSpan(text: 'Я согласен на '),
+                    TextSpan(
+                      text: 'обработку персональных данных',
+                      recognizer: _policyTap,
+                      style: EcoTypography.caption.copyWith(
+                        color: EcoStage.stage0.primary,
+                        fontWeight: .w600,
+                        decoration: TextDecoration.underline,
+                        decorationColor: EcoStage.stage0.primary,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -831,8 +1038,10 @@ final class _ConsentBoxState() extends State<_ConsentBox> {
   );
 }
 
-final class const _OnboardingDots({required final int activeIndex})
-    extends StatelessWidget {
+final class const _OnboardingDots({
+  required final int activeIndex,
+  final Color inactiveColor = EcoColors.borderHairline,
+}) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final disableAnimations =
@@ -852,9 +1061,7 @@ final class const _OnboardingDots({required final int activeIndex})
             width: active ? 24 : 8,
             height: 8,
             decoration: BoxDecoration(
-              color: active
-                  ? EcoStage.stage0.primary
-                  : EcoColors.borderHairline,
+              color: active ? EcoStage.stage0.primary : inactiveColor,
               borderRadius: const .all(.circular(4)),
             ),
           ),
@@ -877,34 +1084,46 @@ final class const _OnboardingPrimaryButton({
       style: ElevatedButton.styleFrom(
         backgroundColor: EcoColors.inkPrimary,
         foregroundColor: EcoColors.surfacePrimary,
-        shape: const RoundedRectangleBorder(borderRadius: .all(.circular(16))),
+        shape: const RoundedRectangleBorder(borderRadius: .all(.circular(999))),
       ),
-      child: Text(
-        label,
-        style: EcoTypography.bodyStrong.copyWith(
-          color: EcoColors.surfacePrimary,
-        ),
+      child: Row(
+        mainAxisAlignment: .center,
+        mainAxisSize: .min,
+        children: [
+          Text(
+            label,
+            style: EcoTypography.bodyStrong.copyWith(
+              color: EcoColors.surfacePrimary,
+            ),
+          ),
+          const SizedBox(width: 6),
+          const Icon(
+            PhosphorIconsRegular.caretRight,
+            size: 16,
+            color: EcoColors.surfacePrimary,
+          ),
+        ],
       ),
     ),
   );
 }
 
+enum _OAuthLogo() {
+  vk,
+  google,
+}
+
 final class const _OAuthProviderButton({
   required final String label,
-  required final AuthProviderType provider,
+  required final _OAuthLogo logo,
   required final bool enabled,
   required final bool isLoading,
   required final VoidCallback onPressed,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final bgColor = !enabled
-        ? EcoColors.surfaceMuted
-        : EcoColors.surfacePrimary;
+    final bgColor = !enabled ? _oauthDisabledFill : EcoColors.surfacePrimary;
     final fgColor = !enabled ? EcoColors.inkTertiary : EcoColors.inkPrimary;
-    final side = !enabled
-        ? BorderSide.none
-        : const BorderSide(color: EcoColors.borderHairline);
 
     return SizedBox(
       height: 52,
@@ -913,9 +1132,9 @@ final class const _OAuthProviderButton({
         style: OutlinedButton.styleFrom(
           backgroundColor: bgColor,
           foregroundColor: fgColor,
-          disabledBackgroundColor: EcoColors.surfaceMuted,
+          disabledBackgroundColor: _oauthDisabledFill,
           disabledForegroundColor: EcoColors.inkTertiary,
-          side: side,
+          side: const BorderSide(color: _sagePanelBorder),
           shape: const RoundedRectangleBorder(
             borderRadius: .all(.circular(16)),
           ),
@@ -932,7 +1151,7 @@ final class const _OAuthProviderButton({
             : Row(
                 mainAxisAlignment: .center,
                 children: [
-                  _ProviderLogoBadge(provider: provider, enabled: enabled),
+                  _ProviderLogoBadge(logo: logo, enabled: enabled),
                   const SizedBox(width: 10),
                   Flexible(
                     child: Text(
@@ -950,7 +1169,7 @@ final class const _OAuthProviderButton({
 }
 
 final class const _ProviderLogoBadge({
-  required final AuthProviderType provider,
+  required final _OAuthLogo logo,
   required final bool enabled,
 }) extends StatelessWidget {
   @override
@@ -958,27 +1177,7 @@ final class const _ProviderLogoBadge({
     final mutedOpacity = enabled ? 1.0 : 0.45;
     return Opacity(
       opacity: mutedOpacity,
-      child: switch (provider) {
-        .yandex => SizedBox(
-          width: 22,
-          height: 22,
-          child: DecoratedBox(
-            decoration: const BoxDecoration(
-              color: Color(0xFFFC3F1D),
-              shape: .circle,
-            ),
-            child: Center(
-              child: Text(
-                'Я',
-                style: EcoTypography.caption.copyWith(
-                  color: EcoColors.surfacePrimary,
-                  fontWeight: .w700,
-                  height: 1.0,
-                ),
-              ),
-            ),
-          ),
-        ),
+      child: switch (logo) {
         .vk => SizedBox(
           width: 22,
           height: 22,

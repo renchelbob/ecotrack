@@ -464,7 +464,7 @@ final class MapRepositoryImpl(
     int? intervalSeconds,
   }) async {
     if (enabled) {
-      await _gps.startTracking(intervalSeconds: intervalSeconds ?? 15);
+      await _gps.startTracking(intervalSeconds: intervalSeconds ?? 300);
     } else {
       await _gps.stopTracking();
     }

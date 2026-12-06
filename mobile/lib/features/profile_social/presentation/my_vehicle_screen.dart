@@ -220,6 +220,18 @@ final class const _VehicleFormBody({
       _ => 'л / 100 км',
     };
 
+    final sliderTheme = SliderTheme.of(context).copyWith(
+      trackHeight: 6,
+      activeTrackColor: stage.primary,
+      inactiveTrackColor: EcoColors.surfaceMuted,
+      thumbColor: EcoColors.surfacePrimary,
+      overlayColor: stage.softTint,
+      trackShape: const RoundedRectSliderTrackShape(),
+      tickMarkShape: SliderTickMarkShape.noTickMark,
+      thumbShape: _VehicleSliderThumbShape(borderColor: stage.primary),
+      overlayShape: const RoundSliderOverlayShape(overlayRadius: 18),
+    );
+
     return ListView(
       padding: const .fromLTRB(16, 12, 16, 24),
       children: [
@@ -242,15 +254,19 @@ final class const _VehicleFormBody({
                       cubit.selectDraft(draftFuel, draftConsumption, val),
                   decoration: const InputDecoration(
                     labelText: 'Название авто',
-                    prefixIcon: Icon(PhosphorIconsRegular.car),
+                    prefixIcon: Icon(
+                      PhosphorIconsRegular.car,
+                      size: 24,
+                      color: EcoColors.inkSecondary,
+                    ),
                   ),
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 20),
                 const Text('Тип топлива', style: EcoTypography.sectionTitle),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 Wrap(
                   spacing: 8,
-                  runSpacing: 6,
+                  runSpacing: 8,
                   children: [
                     for (final fuel in FuelType.values)
                       EcoFilterChip(
@@ -264,21 +280,27 @@ final class const _VehicleFormBody({
                       ),
                   ],
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 20),
                 Text('Средний расход ($unit)', style: EcoTypography.bodyStrong),
-                Slider(
-                  value: draftConsumption.clamp(0.1, 50.0),
-                  min: 0.1,
-                  max: 50.0,
-                  divisions: 499,
-                  activeColor: stage.primary,
-                  semanticFormatterCallback: (val) =>
-                      '${EcoFormatters.formatDecimal(val)} $unit',
-                  onChanged: (v) {
-                    consumptionController.text = EcoFormatters.formatDecimal(v);
-                    onSliderConsumptionChanged(v);
-                  },
+                const SizedBox(height: 6),
+                SliderTheme(
+                  data: sliderTheme,
+                  child: Slider(
+                    value: draftConsumption.clamp(0.1, 50.0),
+                    min: 0.1,
+                    max: 50.0,
+                    divisions: 499,
+                    semanticFormatterCallback: (val) =>
+                        '${EcoFormatters.formatDecimal(val)} $unit',
+                    onChanged: (v) {
+                      consumptionController.text = EcoFormatters.formatDecimal(
+                        v,
+                      );
+                      onSliderConsumptionChanged(v);
+                    },
+                  ),
                 ),
+                const SizedBox(height: 8),
                 TextField(
                   controller: consumptionController,
                   keyboardType: const TextInputType.numberWithOptions(
@@ -286,7 +308,9 @@ final class const _VehicleFormBody({
                   ),
                   onChanged: onConsumptionChanged,
                   decoration: InputDecoration(
-                    labelText: 'Значение ($unit)',
+                    hintText: 'Например, 8,5',
+                    prefixIcon: const Icon(PhosphorIconsRegular.gauge),
+                    suffixText: unit,
                     errorText: consumptionError,
                     errorMaxLines: 2,
                   ),
@@ -303,20 +327,32 @@ final class const _VehicleFormBody({
           ),
           child: Padding(
             padding: const .all(16),
-            child: Column(
-              crossAxisAlignment: .start,
+            child: Row(
               children: [
-                Text(
-                  'Расчётный выброс',
-                  style: EcoTypography.caption.copyWith(
-                    color: stage.primary,
-                    fontWeight: .w600,
-                  ),
+                Icon(
+                  PhosphorIconsRegular.plant,
+                  size: 24,
+                  color: stage.primary,
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  '${EcoFormatters.formatInt(previewGPerKm.round())}${EcoFormatters.nbsp}г${EcoFormatters.nbsp}CO₂ / км',
-                  style: EcoTypography.headline,
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: .start,
+                    children: [
+                      Text(
+                        'Расчётный выброс',
+                        style: EcoTypography.caption.copyWith(
+                          color: stage.primary,
+                          fontWeight: .w600,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${EcoFormatters.formatInt(previewGPerKm.round())}${EcoFormatters.nbsp}г${EcoFormatters.nbsp}CO₂ / км',
+                        style: EcoTypography.headline,
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -339,11 +375,48 @@ final class const _VehicleFormBody({
                 borderRadius: .all(.circular(16)),
               ),
             ),
-            icon: const Icon(PhosphorIconsRegular.trash, size: 18),
+            icon: const Icon(PhosphorIconsRegular.trash, size: 20),
             label: const Text('Удалить авто'),
           ),
         ],
       ],
     );
+  }
+}
+
+final class const _VehicleSliderThumbShape({required final Color borderColor})
+    extends SliderComponentShape {
+  static const double _radius = 10;
+
+  @override
+  Size getPreferredSize(bool isEnabled, bool isDiscrete) =>
+      const Size.fromRadius(_radius);
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset center, {
+    required Animation<double> activationAnimation,
+    required Animation<double> enableAnimation,
+    required bool isDiscrete,
+    required TextPainter labelPainter,
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required TextDirection textDirection,
+    required double value,
+    required double textScaleFactor,
+    required Size sizeWithOverflow,
+  }) {
+    final canvas = context.canvas;
+    final fillPaint = Paint()
+      ..color = EcoColors.surfacePrimary
+      ..style = .fill;
+    final borderPaint = Paint()
+      ..color = borderColor
+      ..strokeWidth = 2.5
+      ..style = .stroke;
+    canvas
+      ..drawCircle(center, _radius, fillPaint)
+      ..drawCircle(center, _radius - 1.25, borderPaint);
   }
 }

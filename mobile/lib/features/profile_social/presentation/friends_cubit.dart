@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ecotrack_mobile/core/error/app_error.dart';
 import 'package:ecotrack_mobile/core/error/result.dart';
 import 'package:ecotrack_mobile/features/profile_social/domain/profile_models.dart';
@@ -68,6 +70,18 @@ final class FriendsCubit(final FriendsRepository _friendsRepo)
     }
   }
 
+  Future<void> _refreshOverviewSilently() async {
+    final result = await _friendsRepo.getFriendsOverview();
+    if (isClosed) {
+      return;
+    }
+    if (result case Ok(:final value)) {
+      if (state case final FriendsLoaded loaded) {
+        emit(loaded.copyWith(overview: value));
+      }
+    }
+  }
+
   Future<bool> sendRequest(String code) async {
     final current = state;
     if (current is FriendsLoaded) {
@@ -85,24 +99,16 @@ final class FriendsCubit(final FriendsRepository _friendsRepo)
     }
     switch (result) {
       case Ok():
-        final overviewRes = await _friendsRepo.getFriendsOverview();
-        if (!isClosed) {
-          switch (overviewRes) {
-            case Ok(:final value):
-              emit(
-                FriendsLoaded(
-                  overview: value,
-                  feedbackMessage: 'Заявка в друзья отправлена',
-                ),
-              );
-            case Err(:final error):
-              if (state case final FriendsLoaded loaded) {
-                emit(
-                  loaded.copyWith(isSendingRequest: false, activeError: error),
-                );
-              }
-          }
+        if (state case final FriendsLoaded loaded) {
+          emit(
+            loaded.copyWith(
+              isSendingRequest: false,
+              clearErrors: true,
+              feedbackMessage: 'Заявка в друзья отправлена',
+            ),
+          );
         }
+        unawaited(_refreshOverviewSilently());
         return true;
       case Err(:final error):
         if (state case final FriendsLoaded loaded) {
@@ -121,31 +127,153 @@ final class FriendsCubit(final FriendsRepository _friendsRepo)
   }
 
   Future<void> respond(String friendshipId, String action) async {
+    final current = state;
+    FriendProfileSummary? target;
+    var targetIndex = -1;
+    if (current is FriendsLoaded) {
+      targetIndex = current.overview.incomingRequests.indexWhere(
+        (r) => r.friendshipId == friendshipId,
+      );
+      if (targetIndex >= 0) {
+        final selected = current.overview.incomingRequests[targetIndex];
+        target = selected;
+        final nextIncoming = [...current.overview.incomingRequests]
+          ..removeAt(targetIndex);
+        final nextFriends = action == 'accept'
+            ? [
+                if (!current.overview.friends.any(
+                  (f) => f.userId == selected.userId,
+                ))
+                  FriendProfileSummary(
+                    friendshipId: selected.friendshipId,
+                    userId: selected.userId,
+                    displayName: selected.displayName,
+                    avatarUrl: selected.avatarUrl,
+                    friendCode: selected.friendCode,
+                    status: .accepted,
+                    currentStreakDays: selected.currentStreakDays,
+                    equippedAccessoryCode: selected.equippedAccessoryCode,
+                    isStatsVisibleToFriends: selected.isStatsVisibleToFriends,
+                    weeklyCo2SavedGrams: selected.weeklyCo2SavedGrams,
+                    weeklySteps: selected.weeklySteps,
+                    canSendWakeupNudgeToday: selected.canSendWakeupNudgeToday,
+                  ),
+                ...current.overview.friends,
+              ]
+            : current.overview.friends;
+        emit(
+          current.copyWith(
+            overview: FriendsOverviewResponse(
+              myFriendCode: current.overview.myFriendCode,
+              friends: nextFriends,
+              incomingRequests: nextIncoming,
+              outgoingRequests: current.overview.outgoingRequests,
+            ),
+            clearErrors: true,
+            feedbackMessage: action == 'accept'
+                ? 'Заявка принята'
+                : 'Заявка отклонена',
+          ),
+        );
+      }
+    }
+
     final result = await _friendsRepo.respondToRequest(friendshipId, action);
     if (isClosed) {
       return;
     }
     switch (result) {
       case Ok():
-        await load();
+        unawaited(_refreshOverviewSilently());
       case Err(:final error):
         if (state case final FriendsLoaded loaded) {
-          emit(loaded.copyWith(activeError: error));
+          var rolledBackOverview = loaded.overview;
+          if (target case final restoredTarget?) {
+            final restoredIncoming = [...loaded.overview.incomingRequests];
+            if (!restoredIncoming.any((r) => r.friendshipId == friendshipId)) {
+              final insertIdx = targetIndex.clamp(0, restoredIncoming.length);
+              restoredIncoming.insert(insertIdx, restoredTarget);
+            }
+            final restoredFriends = action == 'accept'
+                ? loaded.overview.friends
+                      .where((f) => f.userId != restoredTarget.userId)
+                      .toList()
+                : loaded.overview.friends;
+            rolledBackOverview = FriendsOverviewResponse(
+              myFriendCode: loaded.overview.myFriendCode,
+              friends: restoredFriends,
+              incomingRequests: restoredIncoming,
+              outgoingRequests: loaded.overview.outgoingRequests,
+            );
+          }
+          emit(
+            loaded.copyWith(
+              overview: rolledBackOverview,
+              activeError: error,
+              clearFeedback: true,
+            ),
+          );
         }
     }
   }
 
   Future<void> removeFriend(String userId) async {
+    final current = state;
+    FriendProfileSummary? removed;
+    var removedIndex = -1;
+    if (current is FriendsLoaded) {
+      removedIndex = current.overview.friends.indexWhere(
+        (f) => f.userId == userId,
+      );
+      if (removedIndex >= 0) {
+        removed = current.overview.friends[removedIndex];
+        final nextFriends = [...current.overview.friends]
+          ..removeAt(removedIndex);
+        emit(
+          current.copyWith(
+            overview: FriendsOverviewResponse(
+              myFriendCode: current.overview.myFriendCode,
+              friends: nextFriends,
+              incomingRequests: current.overview.incomingRequests,
+              outgoingRequests: current.overview.outgoingRequests,
+            ),
+            clearErrors: true,
+            feedbackMessage: 'Удалено из друзей',
+          ),
+        );
+      }
+    }
+
     final result = await _friendsRepo.removeFriend(userId);
     if (isClosed) {
       return;
     }
     switch (result) {
       case Ok():
-        await load();
+        return;
       case Err(:final error):
         if (state case final FriendsLoaded loaded) {
-          emit(loaded.copyWith(activeError: error));
+          var rolledBackOverview = loaded.overview;
+          if (removed != null) {
+            final restoredFriends = [...loaded.overview.friends];
+            if (!restoredFriends.any((f) => f.userId == userId)) {
+              final insertIdx = removedIndex.clamp(0, restoredFriends.length);
+              restoredFriends.insert(insertIdx, removed);
+            }
+            rolledBackOverview = FriendsOverviewResponse(
+              myFriendCode: loaded.overview.myFriendCode,
+              friends: restoredFriends,
+              incomingRequests: loaded.overview.incomingRequests,
+              outgoingRequests: loaded.overview.outgoingRequests,
+            );
+          }
+          emit(
+            loaded.copyWith(
+              overview: rolledBackOverview,
+              activeError: error,
+              clearFeedback: true,
+            ),
+          );
         }
     }
   }
@@ -156,11 +284,22 @@ final class FriendsCubit(final FriendsRepository _friendsRepo)
       return;
     }
     final nextNudging = {...current.nudgingUserIds, userId};
+    final optimisticFriends = _setFriendCanNudge(
+      current.overview.friends,
+      userId,
+      canNudge: false,
+    );
     emit(
       current.copyWith(
+        overview: FriendsOverviewResponse(
+          myFriendCode: current.overview.myFriendCode,
+          friends: optimisticFriends,
+          incomingRequests: current.overview.incomingRequests,
+          outgoingRequests: current.overview.outgoingRequests,
+        ),
         nudgingUserIds: nextNudging,
         clearErrors: true,
-        clearFeedback: true,
+        feedbackMessage: 'Уведомление «Разбудить зверька» отправлено!',
       ),
     );
 
@@ -175,44 +314,66 @@ final class FriendsCubit(final FriendsRepository _friendsRepo)
     final updatedNudging = {...latest.nudgingUserIds}..remove(userId);
     switch (result) {
       case Ok():
-        final updatedFriends = latest.overview.friends
-            .map(
-              (f) => f.userId == userId
-                  ? FriendProfileSummary(
-                      friendshipId: f.friendshipId,
-                      userId: f.userId,
-                      displayName: f.displayName,
-                      avatarUrl: f.avatarUrl,
-                      friendCode: f.friendCode,
-                      status: f.status,
-                      currentStreakDays: f.currentStreakDays,
-                      equippedAccessoryCode: f.equippedAccessoryCode,
-                      isStatsVisibleToFriends: f.isStatsVisibleToFriends,
-                      weeklyCo2SavedGrams: f.weeklyCo2SavedGrams,
-                      weeklySteps: f.weeklySteps,
-                      canSendWakeupNudgeToday: false,
-                    )
-                  : f,
-            )
-            .toList();
         emit(
           latest.copyWith(
             overview: FriendsOverviewResponse(
               myFriendCode: latest.overview.myFriendCode,
-              friends: updatedFriends,
+              friends: _setFriendCanNudge(
+                latest.overview.friends,
+                userId,
+                canNudge: false,
+              ),
               incomingRequests: latest.overview.incomingRequests,
               outgoingRequests: latest.overview.outgoingRequests,
             ),
             nudgingUserIds: updatedNudging,
-            feedbackMessage: 'Уведомление «Разбудить зверька» отправлено!',
           ),
         );
       case Err(:final error):
         emit(
-          latest.copyWith(nudgingUserIds: updatedNudging, activeError: error),
+          latest.copyWith(
+            overview: FriendsOverviewResponse(
+              myFriendCode: latest.overview.myFriendCode,
+              friends: _setFriendCanNudge(
+                latest.overview.friends,
+                userId,
+                canNudge: true,
+              ),
+              incomingRequests: latest.overview.incomingRequests,
+              outgoingRequests: latest.overview.outgoingRequests,
+            ),
+            nudgingUserIds: updatedNudging,
+            activeError: error,
+            clearFeedback: true,
+          ),
         );
     }
   }
+
+  static List<FriendProfileSummary> _setFriendCanNudge(
+    List<FriendProfileSummary> friends,
+    String userId, {
+    required bool canNudge,
+  }) => friends
+      .map(
+        (f) => f.userId == userId
+            ? FriendProfileSummary(
+                friendshipId: f.friendshipId,
+                userId: f.userId,
+                displayName: f.displayName,
+                avatarUrl: f.avatarUrl,
+                friendCode: f.friendCode,
+                status: f.status,
+                currentStreakDays: f.currentStreakDays,
+                equippedAccessoryCode: f.equippedAccessoryCode,
+                isStatsVisibleToFriends: f.isStatsVisibleToFriends,
+                weeklyCo2SavedGrams: f.weeklyCo2SavedGrams,
+                weeklySteps: f.weeklySteps,
+                canSendWakeupNudgeToday: canNudge,
+              )
+            : f,
+      )
+      .toList();
 
   void clearBanner() {
     if (state case final FriendsLoaded loaded) {

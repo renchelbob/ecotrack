@@ -50,6 +50,13 @@ final class _FriendsScreenState() extends State<FriendsScreen> {
     copyCode: friendCode,
   );
 
+  Future<void> _submitFriendCode(String code) async {
+    final ok = await context.read<FriendsCubit>().sendRequest(code);
+    if (ok && mounted) {
+      _codeController.clear();
+    }
+  }
+
   Future<void> _openQrScanner() async {
     final scanned = await showModalBottomSheet<String>(
       context: context,
@@ -58,8 +65,11 @@ final class _FriendsScreenState() extends State<FriendsScreen> {
       builder: (_) => const _QrScannerSheet(),
     );
     if (scanned != null && scanned.isNotEmpty && mounted) {
-      _codeController.text = scanned;
-      await context.read<FriendsCubit>().sendRequest(scanned);
+      final parsedUri = Uri.tryParse(scanned.trim());
+      final resolvedCode =
+          parsedUri?.queryParameters['code']?.trim() ?? scanned.trim();
+      _codeController.text = resolvedCode;
+      await _submitFriendCode(resolvedCode);
     }
   }
 
@@ -128,11 +138,8 @@ final class _FriendsScreenState() extends State<FriendsScreen> {
                     onShowQr: () =>
                         unawaited(_showMyQrSheet(state.overview.myFriendCode)),
                     onScanQr: () => unawaited(_openQrScanner()),
-                    onSubmitCode: () => unawaited(
-                      context.read<FriendsCubit>().sendRequest(
-                        _codeController.text,
-                      ),
-                    ),
+                    onSubmitCode: () =>
+                        unawaited(_submitFriendCode(_codeController.text)),
                   ),
                   const SizedBox(height: 18),
                   if (state.overview.incomingRequests.isNotEmpty) ...[
@@ -159,19 +166,12 @@ final class _FriendsScreenState() extends State<FriendsScreen> {
                     ),
                   ),
                   if (state.overview.friends.isEmpty)
-                    DecoratedBox(
-                      decoration: const BoxDecoration(
-                        color: EcoColors.surfacePrimary,
-                        borderRadius: .all(.circular(16)),
-                        border: .fromBorderSide(
-                          BorderSide(color: EcoColors.borderHairline),
-                        ),
-                      ),
-                      child: Padding(
-                        padding: const .all(16),
-                        child: Text(
-                          'У вас пока нет друзей. Поделитесь кодом ${state.overview.myFriendCode} или отсканируйте QR!',
-                          style: EcoTypography.body,
+                    Padding(
+                      padding: const .symmetric(horizontal: 4, vertical: 6),
+                      child: Text(
+                        'Пока что вы не добавили своих друзей',
+                        style: EcoTypography.body.copyWith(
+                          color: EcoColors.inkSecondary,
                         ),
                       ),
                     )
@@ -301,8 +301,10 @@ final class const _AddFriendCard({
             controller: controller,
             textCapitalization: .characters,
             decoration: InputDecoration(
-              labelText: 'Код друга ECO-XXXX-XXXX',
-              hintText: 'ECO-AB12-CD34',
+              hintText: 'Код друга',
+              hintStyle: EcoTypography.body.copyWith(
+                color: EcoColors.inkTertiary,
+              ),
               errorText: inlineError,
               errorMaxLines: 2,
             ),
@@ -310,7 +312,7 @@ final class const _AddFriendCard({
           const SizedBox(height: 12),
           ElevatedButton(
             onPressed: isSending ? null : onSubmitCode,
-            child: const Text('Отправить заявку'),
+            child: Text(isSending ? 'Отправка...' : 'Отправить заявку'),
           ),
         ],
       ),
@@ -382,6 +384,36 @@ final class const _AcceptedFriendRow({
   required final FriendProfileSummary friend,
   required final bool isNudging,
 }) extends StatelessWidget {
+  Future<void> _confirmRemoveFriend(
+    BuildContext context,
+    FriendsCubit cubit,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: EcoColors.surfacePrimary,
+        title: const Text('Удалить друга?'),
+        content: Text(
+          'Вы уверены, что хотите удалить ${friend.displayName} из списка друзей?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Отмена'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: TextButton.styleFrom(foregroundColor: EcoColors.error),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed ?? false) {
+      await cubit.removeFriend(friend.userId);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final cubit = context.read<FriendsCubit>();
@@ -453,14 +485,44 @@ final class const _AcceptedFriendRow({
           ),
           ConstrainedBox(
             constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            child: IconButton(
-              onPressed: () => unawaited(cubit.removeFriend(friend.userId)),
-              tooltip: 'Удалить из друзей',
+            child: PopupMenuButton<String>(
+              tooltip: 'Действия',
+              color: EcoColors.surfacePrimary,
+              shape: const RoundedRectangleBorder(
+                borderRadius: .all(.circular(12)),
+                side: BorderSide(color: EcoColors.borderHairline),
+              ),
               icon: const Icon(
-                PhosphorIconsRegular.userMinus,
-                size: 19,
+                PhosphorIconsRegular.dotsThreeVertical,
+                size: 20,
                 color: EcoColors.inkSecondary,
               ),
+              onSelected: (value) {
+                if (value == 'remove') {
+                  unawaited(_confirmRemoveFriend(context, cubit));
+                }
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem<String>(
+                  value: 'remove',
+                  child: Row(
+                    children: [
+                      const Icon(
+                        PhosphorIconsRegular.userMinus,
+                        size: 18,
+                        color: EcoColors.error,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        'Удалить из друзей',
+                        style: EcoTypography.body.copyWith(
+                          color: EcoColors.error,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -475,12 +537,27 @@ final class const _QrScannerSheet() extends StatefulWidget {
 }
 
 final class _QrScannerSheetState() extends State<_QrScannerSheet> {
+  late final MobileScannerController _controller;
   bool _handled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = MobileScannerController(
+      formats: const [BarcodeFormat.qrCode],
+    );
+  }
+
+  @override
+  void dispose() {
+    unawaited(_controller.dispose());
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => SafeArea(
     child: SizedBox(
-      height: 420,
+      height: 440,
       child: Column(
         children: [
           Padding(
@@ -509,11 +586,55 @@ final class _QrScannerSheetState() extends State<_QrScannerSheet> {
           ),
           Expanded(
             child: MobileScanner(
+              controller: _controller,
+              tapToFocus: true,
+              placeholderBuilder: (_) => const ColoredBox(
+                color: Colors.black,
+                child: Center(
+                  child: CircularProgressIndicator(color: Colors.white),
+                ),
+              ),
+              errorBuilder: (context, error) {
+                final isDenied =
+                    error.errorCode == MobileScannerErrorCode.permissionDenied;
+                return ColoredBox(
+                  color: EcoColors.surfaceMuted,
+                  child: Center(
+                    child: Padding(
+                      padding: const .all(24),
+                      child: Column(
+                        mainAxisSize: .min,
+                        children: [
+                          const Icon(
+                            PhosphorIconsRegular.cameraSlash,
+                            size: 36,
+                            color: EcoColors.inkSecondary,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            isDenied
+                                ? 'Нет доступа к камере. Разрешите камеру для EcoTrack в настройках телефона.'
+                                : 'Не удалось запустить камеру (${error.errorCode.name}).',
+                            textAlign: .center,
+                            style: EcoTypography.body,
+                          ),
+                          const SizedBox(height: 14),
+                          ElevatedButton(
+                            onPressed: () => unawaited(_controller.start()),
+                            child: const Text('Повторить'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
               onDetect: (capture) {
                 if (_handled) return;
                 final value = capture.barcodes.firstOrNull?.rawValue;
                 if (value != null && value.isNotEmpty) {
                   _handled = true;
+                  unawaited(_controller.stop());
                   Navigator.of(context).pop(value);
                 }
               },
