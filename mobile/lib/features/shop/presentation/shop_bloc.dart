@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:ecotrack_mobile/core/error/app_error.dart';
 import 'package:ecotrack_mobile/core/error/result.dart';
+import 'package:ecotrack_mobile/core/utils/uuid_v7.dart';
 import 'package:ecotrack_mobile/features/profile_social/domain/profile_models.dart';
 import 'package:ecotrack_mobile/features/shop/domain/shop_models.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -137,6 +138,22 @@ final class ShopBloc(
   }
 
   StreamSubscription<UserProfile>? _profileSub;
+  String? _pendingCheckoutIdempotencyKey;
+  String? _pendingCheckoutCartSignature;
+
+  static String _cartSignature(List<CartLine> cart) =>
+      cart.map((line) => '${line.item.id}:${line.quantity}').join('|');
+
+  static bool _shouldReuseIdempotencyKey(AppError error) =>
+      error.code == 'IDEMPOTENCY_IN_FLIGHT' ||
+      error.httpStatus == 0 ||
+      error.httpStatus >= 500 ||
+      error.clientAction == .queueRetry;
+
+  void _clearPendingCheckoutKey() {
+    _pendingCheckoutIdempotencyKey = null;
+    _pendingCheckoutCartSignature = null;
+  }
 
   Future<void> _onCatalogRequested(
     ShopCatalogRequested event,
@@ -163,6 +180,14 @@ final class ShopBloc(
             profileRes.valueOrNull?.pointsBalance ??
             ledgerRes.valueOrNull?.pointsBalance;
         if (state case final ShopLoaded loaded) {
+          final reconciled = _reconcileCartWithCatalog(
+            loaded.cart,
+            value.items,
+            ownedAccessoryCodes: ownedCodes,
+          );
+          if (_pendingCheckoutCartSignature != _cartSignature(reconciled)) {
+            _clearPendingCheckoutKey();
+          }
           emit(
             loaded.copyWith(
               catalog: value,
@@ -170,11 +195,7 @@ final class ShopBloc(
               ledger: ledgerRes.valueOrNull,
               ledgerError: ledgerRes.errorOrNull,
               clearLedgerError: ledgerRes.isOk,
-              cart: _reconcileCartWithCatalog(
-                loaded.cart,
-                value.items,
-                ownedAccessoryCodes: ownedCodes,
-              ),
+              cart: reconciled,
               pointsBalance: balance ?? loaded.pointsBalance,
               bannerError: ordersRes.errorOrNull,
               clearFeedback: ordersRes.errorOrNull == null,
@@ -284,6 +305,9 @@ final class ShopBloc(
       } else {
         updatedCart.add(CartLine(item: event.item, quantity: 1));
       }
+      if (!reachedCap) {
+        _clearPendingCheckoutKey();
+      }
       emit(
         loaded.copyWith(
           cart: updatedCart,
@@ -316,12 +340,14 @@ final class ShopBloc(
           }
         }
       }
+      _clearPendingCheckoutKey();
       emit(loaded.copyWith(cart: updatedCart));
     }
   }
 
   void _onCartCleared(ShopCartCleared event, Emitter<ShopState> emit) {
     if (state case final ShopLoaded loaded) {
+      _clearPendingCheckoutKey();
       emit(loaded.copyWith(cart: const []));
     }
   }
@@ -343,15 +369,29 @@ final class ShopBloc(
       return;
     }
 
+    final signature = _cartSignature(loaded.cart);
+    final idempotencyKey = switch (_pendingCheckoutIdempotencyKey) {
+      final String existingKey
+          when _pendingCheckoutCartSignature == signature =>
+        existingKey,
+      _ => UuidV7.generate(),
+    };
+    _pendingCheckoutIdempotencyKey = idempotencyKey;
+    _pendingCheckoutCartSignature = signature;
+
     emit(loaded.copyWith(isCheckingOut: true, clearFeedback: true));
     final orderLines = loaded.cart
         .map((l) => (shopItemId: l.item.id, quantity: l.quantity))
         .toList();
-    final res = await _shopRepo.createOrder(orderLines);
+    final res = await _shopRepo.createOrder(
+      orderLines,
+      idempotencyKey: idempotencyKey,
+    );
     if (isClosed) return;
 
     switch (res) {
       case Ok(:final value):
+        _clearPendingCheckoutKey();
         await _profileRepo.getProfile(forceRefresh: true);
         final catalogRes = await _shopRepo.getCatalog();
         final ledgerRes = await _shopRepo.getPointLedger();
@@ -370,6 +410,9 @@ final class ShopBloc(
           );
         }
       case Err(:final error):
+        if (!_shouldReuseIdempotencyKey(error)) {
+          _clearPendingCheckoutKey();
+        }
         await _handleCheckoutError(error, emit);
     }
   }

@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:ecotrack_mobile/core/network/token_refresh_interceptor.dart';
 import 'package:ecotrack_mobile/core/network/token_store.dart';
 
 final class AuthHeaderInterceptor(final TokenStore _tokenStore)
@@ -21,7 +22,13 @@ final class AuthHeaderInterceptor(final TokenStore _tokenStore)
       return;
     }
 
-    final token = await _tokenStore.getAccessToken();
+    var generation = _tokenStore.sessionGeneration;
+    var token = await _tokenStore.getAccessToken();
+    if (generation != _tokenStore.sessionGeneration) {
+      generation = _tokenStore.sessionGeneration;
+      token = await _tokenStore.getAccessToken();
+    }
+    options.extra[TokenRefreshInterceptor.sessionGenerationKey] = generation;
     if (token != null && token.isNotEmpty) {
       options.headers['Authorization'] = 'Bearer $token';
     }

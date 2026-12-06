@@ -8,6 +8,8 @@ final class TokenRefreshInterceptor({
   final void Function()? onForceLogout,
 }) extends QueuedInterceptorsWrapper {
   static const String forceLogoutNotifiedKey = '_forceLogoutNotified';
+  static const String sessionGenerationKey = '_authSessionGeneration';
+  static const String staleSessionKey = '_staleSessionResponse';
   static const String _retriedFlag = '_retriedAfterRefresh';
   static const String _refreshPath = '/api/v1/auth/refresh';
   static const String _exchangePath = '/api/v1/auth/oauth/exchange';
@@ -19,10 +21,44 @@ final class TokenRefreshInterceptor({
   };
 
   @override
+  void onResponse(
+    Response<Object?> response,
+    ResponseInterceptorHandler handler,
+  ) {
+    if (response.requestOptions.extra[sessionGenerationKey]
+        case final int requestGen
+        when requestGen != tokenStore.sessionGeneration) {
+      handler.reject(
+        _tagStaleSessionError(
+          DioException(
+            requestOptions: response.requestOptions,
+            response: response,
+            type: .cancel,
+          ),
+        ),
+      );
+      return;
+    }
+    handler.next(response);
+  }
+
+  @override
   Future<void> onError(
     DioException err,
     ErrorInterceptorHandler handler,
   ) async {
+    final rawGeneration = err.requestOptions.extra[sessionGenerationKey];
+    final int requestGeneration;
+    if (rawGeneration is int) {
+      if (rawGeneration != tokenStore.sessionGeneration) {
+        handler.next(_tagStaleSessionError(err));
+        return;
+      }
+      requestGeneration = rawGeneration;
+    } else {
+      requestGeneration = tokenStore.sessionGeneration;
+    }
+
     final statusCode = err.response?.statusCode;
     final requestPath =
         Uri.tryParse(err.requestOptions.path)?.path ?? err.requestOptions.path;
@@ -51,6 +87,10 @@ final class TokenRefreshInterceptor({
     }
 
     final currentAccess = await tokenStore.getAccessToken();
+    if (requestGeneration != tokenStore.sessionGeneration) {
+      handler.next(_tagStaleSessionError(err));
+      return;
+    }
     final sentBearer = _extractBearerToken(
       err.requestOptions.headers['Authorization'],
     );
@@ -61,18 +101,27 @@ final class TokenRefreshInterceptor({
       await _retryOriginalRequest(
         err: err,
         newAccessToken: currentAccess,
+        sessionGeneration: requestGeneration,
         handler: handler,
       );
       return;
     }
 
     final refreshToken = await tokenStore.getRefreshToken();
+    if (requestGeneration != tokenStore.sessionGeneration) {
+      handler.next(_tagStaleSessionError(err));
+      return;
+    }
     if (refreshToken == null || refreshToken.isEmpty) {
       handler.next(await _forceLogoutAndTag(err));
       return;
     }
 
     final fingerprint = await tokenStore.getOrCreateDeviceFingerprint();
+    if (requestGeneration != tokenStore.sessionGeneration) {
+      handler.next(_tagStaleSessionError(err));
+      return;
+    }
     try {
       final refreshResponse = await bareRefreshDio.post<Object?>(
         _refreshPath,
@@ -81,6 +130,10 @@ final class TokenRefreshInterceptor({
           'device_fingerprint': fingerprint,
         },
       );
+      if (requestGeneration != tokenStore.sessionGeneration) {
+        handler.next(_tagStaleSessionError(err));
+        return;
+      }
       final tokens = _parseSessionTokens(refreshResponse.data);
       if (tokens == null) {
         handler.next(
@@ -99,12 +152,21 @@ final class TokenRefreshInterceptor({
         authProvider: tokens.authProvider,
         isForeignProviderLabMode: tokens.isForeignProviderLabMode,
       );
+      if (requestGeneration != tokenStore.sessionGeneration) {
+        handler.next(_tagStaleSessionError(err));
+        return;
+      }
       await _retryOriginalRequest(
         err: err,
         newAccessToken: tokens.accessToken,
+        sessionGeneration: requestGeneration,
         handler: handler,
       );
     } on DioException catch (refreshErr) {
+      if (requestGeneration != tokenStore.sessionGeneration) {
+        handler.next(_tagStaleSessionError(err));
+        return;
+      }
       if (_isConfirmedAuthRejection(refreshErr)) {
         handler.next(
           await _forceLogoutAndTag(err, overrideResponse: refreshErr.response),
@@ -147,9 +209,19 @@ final class TokenRefreshInterceptor({
     ),
   );
 
+  static DioException _tagStaleSessionError(DioException err) {
+    final nextExtra = Map<String, Object?>.of(err.requestOptions.extra)
+      ..[forceLogoutNotifiedKey] = true
+      ..[staleSessionKey] = true;
+    return err.copyWith(
+      requestOptions: err.requestOptions.copyWith(extra: nextExtra),
+    );
+  }
+
   Future<void> _retryOriginalRequest({
     required DioException err,
     required String newAccessToken,
+    required int sessionGeneration,
     required ErrorInterceptorHandler handler,
   }) async {
     final original = err.requestOptions;
@@ -157,6 +229,7 @@ final class TokenRefreshInterceptor({
     retryHeaders['Authorization'] = 'Bearer $newAccessToken';
     final retryExtra = Map<String, Object?>.of(original.extra);
     retryExtra[_retriedFlag] = true;
+    retryExtra[sessionGenerationKey] = sessionGeneration;
 
     final retryOptions = original.copyWith(
       headers: retryHeaders,
@@ -164,8 +237,16 @@ final class TokenRefreshInterceptor({
     );
     try {
       final response = await retryDio.fetch<Object?>(retryOptions);
+      if (sessionGeneration != tokenStore.sessionGeneration) {
+        handler.next(_tagStaleSessionError(err));
+        return;
+      }
       handler.resolve(response);
     } on DioException catch (retryErr) {
+      if (sessionGeneration != tokenStore.sessionGeneration) {
+        handler.next(_tagStaleSessionError(retryErr));
+        return;
+      }
       if (retryErr.response?.statusCode == 401 &&
           _extractErrorCode(retryErr.response?.data) == null) {
         handler.next(

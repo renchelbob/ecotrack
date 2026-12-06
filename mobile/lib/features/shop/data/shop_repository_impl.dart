@@ -52,8 +52,9 @@ final class ShopRepositoryImpl(final DioClient _dioClient)
 
   @override
   Future<Result<ShopOrderDetail, AppError>> createOrder(
-    List<({String shopItemId, int quantity})> items,
-  ) => _dioClient.post<ShopOrderDetail>(
+    List<({String shopItemId, int quantity})> items, {
+    String? idempotencyKey,
+  }) => _dioClient.post<ShopOrderDetail>(
     '/api/v1/shop/orders',
     data: {
       'items': items
@@ -65,7 +66,11 @@ final class ShopRepositoryImpl(final DioClient _dioClient)
           )
           .toList(),
     },
-    headers: {'Idempotency-Key': UuidV7.generate()},
+    headers: {
+      'Idempotency-Key': (idempotencyKey != null && idempotencyKey.isNotEmpty)
+          ? idempotencyKey
+          : UuidV7.generate(),
+    },
     parser: (data) => _parseOrThrow(data, ShopOrderDetail.fromJson),
   );
 

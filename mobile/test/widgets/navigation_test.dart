@@ -392,8 +392,9 @@ final class _StubShopRepo() implements ShopRepository {
 
   @override
   Future<Result<ShopOrderDetail, AppError>> createOrder(
-    List<({String shopItemId, int quantity})> items,
-  ) async => Err(AppError.fromCode('INTERNAL_SERVER_ERROR'));
+    List<({String shopItemId, int quantity})> items, {
+    String? idempotencyKey,
+  }) async => Err(AppError.fromCode('INTERNAL_SERVER_ERROR'));
 
   @override
   Future<Result<ShopOrderListResponse, AppError>> getMyOrders({

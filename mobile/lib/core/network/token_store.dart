@@ -2,6 +2,7 @@ import 'package:ecotrack_mobile/core/utils/uuid_v7.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 abstract interface class TokenStore() {
+  int get sessionGeneration;
   Future<String?> getAccessToken();
   Future<String?> getRefreshToken();
   Future<String?> getAuthProvider();
@@ -11,6 +12,12 @@ abstract interface class TokenStore() {
   Future<void> saveTokens({
     required String accessToken,
     required String refreshToken,
+    int? expiresInSeconds,
+    String? authProvider,
+    bool? isForeignProviderLabMode,
+    bool startNewSession = false,
+  });
+  Future<void> saveSessionMetadata({
     int? expiresInSeconds,
     String? authProvider,
     bool? isForeignProviderLabMode,
@@ -33,6 +40,11 @@ final class SecureTokenStore({final FlutterSecureStorage? storage})
       accessibility: KeychainAccessibility.first_unlock_this_device,
     ),
   );
+
+  int _sessionGeneration = 0;
+
+  @override
+  int get sessionGeneration => _sessionGeneration;
 
   FlutterSecureStorage get _effectiveStorage => storage ?? _defaultStorage;
 
@@ -82,9 +94,26 @@ final class SecureTokenStore({final FlutterSecureStorage? storage})
     int? expiresInSeconds,
     String? authProvider,
     bool? isForeignProviderLabMode,
+    bool startNewSession = false,
   }) async {
+    if (startNewSession) {
+      _sessionGeneration += 1;
+    }
     await _effectiveStorage.write(key: _accessTokenKey, value: accessToken);
     await _effectiveStorage.write(key: _refreshTokenKey, value: refreshToken);
+    await saveSessionMetadata(
+      expiresInSeconds: expiresInSeconds,
+      authProvider: authProvider,
+      isForeignProviderLabMode: isForeignProviderLabMode,
+    );
+  }
+
+  @override
+  Future<void> saveSessionMetadata({
+    int? expiresInSeconds,
+    String? authProvider,
+    bool? isForeignProviderLabMode,
+  }) async {
     if (expiresInSeconds != null) {
       await _effectiveStorage.write(
         key: _expiresInSecondsKey,
@@ -104,6 +133,7 @@ final class SecureTokenStore({final FlutterSecureStorage? storage})
 
   @override
   Future<void> clearTokens() async {
+    _sessionGeneration += 1;
     await _effectiveStorage.delete(key: _accessTokenKey);
     await _effectiveStorage.delete(key: _refreshTokenKey);
     await _effectiveStorage.delete(key: _authProviderKey);
@@ -112,7 +142,10 @@ final class SecureTokenStore({final FlutterSecureStorage? storage})
   }
 
   @override
-  Future<void> clearAll() => _effectiveStorage.deleteAll();
+  Future<void> clearAll() async {
+    _sessionGeneration += 1;
+    await _effectiveStorage.deleteAll();
+  }
 }
 
 final class InMemoryTokenStore() implements TokenStore {
@@ -122,6 +155,10 @@ final class InMemoryTokenStore() implements TokenStore {
   String? _authProvider;
   bool? _isForeignLabMode;
   int? _expiresInSeconds;
+  int _sessionGeneration = 0;
+
+  @override
+  int get sessionGeneration => _sessionGeneration;
 
   @override
   Future<String?> getAccessToken() async => _accessToken;
@@ -149,9 +186,26 @@ final class InMemoryTokenStore() implements TokenStore {
     int? expiresInSeconds,
     String? authProvider,
     bool? isForeignProviderLabMode,
+    bool startNewSession = false,
   }) async {
+    if (startNewSession) {
+      _sessionGeneration += 1;
+    }
     _accessToken = accessToken;
     _refreshToken = refreshToken;
+    await saveSessionMetadata(
+      expiresInSeconds: expiresInSeconds,
+      authProvider: authProvider,
+      isForeignProviderLabMode: isForeignProviderLabMode,
+    );
+  }
+
+  @override
+  Future<void> saveSessionMetadata({
+    int? expiresInSeconds,
+    String? authProvider,
+    bool? isForeignProviderLabMode,
+  }) async {
     if (expiresInSeconds != null) {
       _expiresInSeconds = expiresInSeconds;
     }
@@ -165,6 +219,7 @@ final class InMemoryTokenStore() implements TokenStore {
 
   @override
   Future<void> clearTokens() async {
+    _sessionGeneration += 1;
     _accessToken = null;
     _refreshToken = null;
     _authProvider = null;
@@ -174,6 +229,7 @@ final class InMemoryTokenStore() implements TokenStore {
 
   @override
   Future<void> clearAll() async {
+    _sessionGeneration += 1;
     _accessToken = null;
     _refreshToken = null;
     _deviceFingerprint = null;

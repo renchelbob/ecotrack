@@ -24,13 +24,17 @@ import 'package:ecotrack_mobile/features/profile_social/data/friends_sqlite_dao.
 import 'package:ecotrack_mobile/features/profile_social/data/profile_repository_impl.dart';
 import 'package:ecotrack_mobile/features/profile_social/domain/profile_models.dart';
 import 'package:ecotrack_mobile/features/profile_social/presentation/friends_cubit.dart';
+import 'package:ecotrack_mobile/features/shop/data/shop_repository_impl.dart';
 import 'package:ecotrack_mobile/features/shop/domain/shop_models.dart';
 import 'package:ecotrack_mobile/features/shop/presentation/shop_bloc.dart';
+import 'package:ecotrack_mobile/features/shop/presentation/shop_screen.dart';
 import 'package:ecotrack_mobile/features/stats/data/stats_sqlite_dao.dart';
 import 'package:ecotrack_mobile/features/stats/domain/stats_models.dart';
 import 'package:ecotrack_mobile/features/stats/presentation/stats_cubit.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -302,6 +306,7 @@ final class _FakeShopRepo() implements ShopRepository {
     List<({String shopItemId, int quantity})> items,
   )?
   createOrderOverride;
+  final List<String?> capturedIdempotencyKeys = <String?>[];
 
   @override
   Future<Result<ShopCatalogResponse, AppError>> getCatalog({
@@ -312,8 +317,10 @@ final class _FakeShopRepo() implements ShopRepository {
 
   @override
   Future<Result<ShopOrderDetail, AppError>> createOrder(
-    List<({String shopItemId, int quantity})> items,
-  ) async {
+    List<({String shopItemId, int quantity})> items, {
+    String? idempotencyKey,
+  }) async {
+    capturedIdempotencyKeys.add(idempotencyKey);
     if (createOrderOverride case final handler?) {
       return await handler(items);
     }
@@ -2288,6 +2295,371 @@ void main() {
           afterPeriod.overview7DayEmissions.periodTotalCo2SavedGrams,
           equals(1400),
         );
+      },
+    );
+  });
+
+  group('PR #7 blocking fixes & partner artwork', () {
+    test('AuthRepositoryImpl.restoreSession preserves rotated tokens and never overwrites with stale tokens', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final tokenStore = InMemoryTokenStore();
+      await tokenStore.saveTokens(
+        accessToken: 'access-expired',
+        refreshToken: 'refresh-old-123456789012345678901234',
+        expiresInSeconds: 600,
+        startNewSession: true,
+      );
+      final observedMeHeaders = <String?>[];
+      final dioClient = DioClient(
+        tokenStore: tokenStore,
+        baseUrl: 'http://127.0.0.1:8000',
+        dio: Dio(BaseOptions(baseUrl: 'http://127.0.0.1:8000'))
+          ..httpClientAdapter = _FakeAdapter((options) async {
+            if (options.path.contains('/auth/refresh')) {
+              expect(
+                options.data,
+                containsPair(
+                  'refresh_token',
+                  'refresh-old-123456789012345678901234',
+                ),
+              );
+              return _jsonResponseBody(200, <String, Object?>{
+                'access_token': 'access-rotated',
+                'refresh_token': 'refresh-rotated-12345678901234567890123',
+                'expires_in_seconds': 900,
+              });
+            }
+            if (options.path.contains('/users/me')) {
+              final authHeader = options.headers['Authorization'] as String?;
+              observedMeHeaders.add(authHeader);
+              if (authHeader == 'Bearer access-expired') {
+                return _jsonResponseBody(401, <String, Object?>{
+                  'error_code': 'AUTH_TOKEN_EXPIRED',
+                });
+              }
+              return _jsonResponseBody(200, _testUserProfile().toJson());
+            }
+            return _jsonResponseBody(404, <String, Object?>{});
+          }),
+      );
+      final profileRepo = _FakeProfileRepo();
+      final push = _FakePushProvider();
+      addTearDown(profileRepo.close);
+
+      final authRepo = AuthRepositoryImpl(
+        dioClient,
+        tokenStore,
+        profileRepo,
+        OAuthPkceClient(),
+        push,
+      );
+      addTearDown(authRepo.dispose);
+
+      final restored = await authRepo.restoreSession();
+      expect(restored.isOk, isTrue);
+      final session = restored.valueOrNull!;
+      expect(session.accessToken, equals('access-rotated'));
+      expect(
+        session.refreshToken,
+        equals('refresh-rotated-12345678901234567890123'),
+      );
+      expect(await tokenStore.getAccessToken(), equals('access-rotated'));
+      expect(
+        await tokenStore.getRefreshToken(),
+        equals('refresh-rotated-12345678901234567890123'),
+      );
+
+      // Subsequent authenticated request must send the rotated access token, never the expired one.
+      await dioClient.get<Object?>('/api/v1/users/me', parser: (d) => d);
+      expect(observedMeHeaders.last, equals('Bearer access-rotated'));
+    });
+
+    test('TokenRefreshInterceptor rejects late 401/200 responses from ended session without cross-session retry or logout', () async {
+      final tokenStore = InMemoryTokenStore();
+      await tokenStore.saveTokens(
+        accessToken: 'acc-user1',
+        refreshToken: 'ref-user1-12345678901234567890123456',
+        startNewSession: true,
+      );
+      var forceLogoutCount = 0;
+      var refreshCalls = 0;
+      final sentHeaders = <String?>[];
+      final inflightMeGate = Completer<void>();
+
+      final dioClient = DioClient(
+        tokenStore: tokenStore,
+        baseUrl: 'http://127.0.0.1:8000',
+        onForceLogout: () => forceLogoutCount += 1,
+        dio: Dio(BaseOptions(baseUrl: 'http://127.0.0.1:8000'))
+          ..httpClientAdapter = _FakeAdapter((options) async {
+            if (options.path.contains('/auth/refresh')) {
+              refreshCalls += 1;
+              return _jsonResponseBody(200, <String, Object?>{
+                'access_token': 'acc-refreshed',
+                'refresh_token': 'ref-refreshed-123456789012345678901234',
+                'expires_in_seconds': 900,
+              });
+            }
+            sentHeaders.add(options.headers['Authorization'] as String?);
+            await inflightMeGate.future;
+            return _jsonResponseBody(401, <String, Object?>{
+              'error_code': 'AUTH_TOKEN_EXPIRED',
+            });
+          }),
+      );
+
+      final staleRequestFuture = dioClient.get<Object?>(
+        '/api/v1/users/me',
+        parser: (d) => d,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      // Account switch occurs while user1 request is still in flight.
+      await tokenStore.clearTokens();
+      await tokenStore.saveTokens(
+        accessToken: 'acc-user2',
+        refreshToken: 'ref-user2-12345678901234567890123456',
+        startNewSession: true,
+      );
+
+      inflightMeGate.complete();
+      final staleRes = await staleRequestFuture;
+
+      expect(staleRes.isErr, isTrue);
+      expect(sentHeaders, equals(<String?>['Bearer acc-user1']));
+      expect(refreshCalls, equals(0));
+      expect(forceLogoutCount, equals(0));
+      expect(await tokenStore.getAccessToken(), equals('acc-user2'));
+    });
+
+    test('ShopBloc reuses Idempotency-Key across ambiguous timeout/503 retries and resets after cart change or definite rejection', () async {
+      final shopRepo = _FakeShopRepo();
+      final profileRepo = _FakeProfileRepo()
+        ..profile = _testUserProfile().copyWith(pointsBalance: 1000);
+      addTearDown(profileRepo.close);
+
+      const coffee = ShopCatalogItem(
+        id: 'item-coffee',
+        sku: 'COFFEE-1',
+        itemType: .partnerCoupon,
+        title: 'Кофе',
+        subtitle: 'Эко-кофейня',
+        description: 'Скидка',
+        pricePoints: 100,
+        stockQuantity: 10,
+        maxPerUserPerDay: 3,
+        imageAssetKey: '/media/coffee.webp',
+      );
+      shopRepo.catalog = const ShopCatalogResponse(
+        fictionalShopBannerRu: ShopCatalogResponse.defaultBannerRu,
+        categories: <String>['Все'],
+        items: <ShopCatalogItem>[coffee],
+      );
+
+      var mode = 'timeout';
+      shopRepo.createOrderOverride = (_) async {
+        if (mode == 'timeout') {
+          return Err(AppError.fromCode('DATABASE_UNAVAILABLE'));
+        }
+        if (mode == 'validation') {
+          return Err(AppError.fromCode('VALIDATION_ERROR'));
+        }
+        return const Ok(
+          ShopOrderDetail(
+            id: 'ord-1',
+            idempotencyKey: 'server-echo',
+            status: .completed,
+            totalPoints: 100,
+            remainingPointsBalance: 900,
+            itemCount: 1,
+            lineItems: <ShopOrderLineItem>[],
+            createdAt: '2026-12-06T12:00:00Z',
+          ),
+        );
+      };
+
+      final bloc = ShopBloc(shopRepo, profileRepo);
+      addTearDown(bloc.close);
+
+      bloc.add(const ShopCatalogRequested());
+      await bloc.stream.firstWhere((s) => s is ShopLoaded);
+
+      bloc.add(const ShopItemAddedToCart(coffee));
+      await bloc.stream.firstWhere(
+        (s) => s is ShopLoaded && s.cart.length == 1,
+      );
+
+      // Attempt 1: ambiguous timeout/503 -> key retained
+      bloc.add(const ShopCheckoutSubmitted());
+      await bloc.stream.firstWhere(
+        (s) =>
+            s is ShopLoaded &&
+            !s.isCheckingOut &&
+            s.bannerError?.code == 'DATABASE_UNAVAILABLE',
+      );
+      // Attempt 2: retry same cart -> must reuse exact same Idempotency-Key
+      bloc.add(const ShopCheckoutSubmitted());
+      await bloc.stream.firstWhere((s) => s is ShopLoaded && !s.isCheckingOut);
+      expect(shopRepo.capturedIdempotencyKeys.length, equals(2));
+      expect(shopRepo.capturedIdempotencyKeys[0], isNotEmpty);
+      expect(
+        shopRepo.capturedIdempotencyKeys[1],
+        equals(shopRepo.capturedIdempotencyKeys[0]),
+      );
+
+      // Attempt 3: cart changed -> must allocate a new Idempotency-Key
+      bloc.add(const ShopCartQuantityChanged('item-coffee', 2));
+      await bloc.stream.firstWhere(
+        (s) => s is ShopLoaded && s.cart.single.quantity == 2,
+      );
+      mode = 'validation';
+      bloc.add(const ShopCheckoutSubmitted());
+      await bloc.stream.firstWhere(
+        (s) =>
+            s is ShopLoaded &&
+            !s.isCheckingOut &&
+            s.bannerError?.code == 'VALIDATION_ERROR',
+      );
+      expect(shopRepo.capturedIdempotencyKeys.length, equals(3));
+      expect(
+        shopRepo.capturedIdempotencyKeys[2],
+        isNot(equals(shopRepo.capturedIdempotencyKeys[1])),
+      );
+
+      // Attempt 4: after definite 422 rejection, next checkout uses fresh key
+      mode = 'ok';
+      bloc.add(const ShopCheckoutSubmitted());
+      await bloc.stream.firstWhere(
+        (s) => s is ShopLoaded && !s.isCheckingOut && s.cart.isEmpty,
+      );
+      expect(shopRepo.capturedIdempotencyKeys.length, equals(4));
+      expect(
+        shopRepo.capturedIdempotencyKeys[3],
+        isNot(equals(shopRepo.capturedIdempotencyKeys[2])),
+      );
+    });
+
+    test(
+      'ShopRepositoryImpl.createOrder forwards provided Idempotency-Key header',
+      () async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        String? headerKey;
+        final tokenStore = InMemoryTokenStore();
+        final dioClient = DioClient(
+          tokenStore: tokenStore,
+          baseUrl: 'http://127.0.0.1:8000',
+          dio: Dio(BaseOptions(baseUrl: 'http://127.0.0.1:8000'))
+            ..httpClientAdapter = _FakeAdapter((options) async {
+              headerKey = options.headers['Idempotency-Key'] as String?;
+              return _jsonResponseBody(201, <String, Object?>{
+                'id': 'ord-9',
+                'idempotency_key': headerKey,
+                'status': 'completed',
+                'total_points': 100,
+                'remaining_points_balance': 400,
+                'item_count': 1,
+                'line_items': const <Object?>[],
+                'created_at': '2026-12-06T12:00:00Z',
+              });
+            }),
+        );
+        final repo = ShopRepositoryImpl(dioClient);
+        final res = await repo.createOrder(const [
+          (shopItemId: 'item-1', quantity: 1),
+        ], idempotencyKey: 'fixed-checkout-key-123');
+        expect(res.isOk, isTrue);
+        expect(headerKey, equals('fixed-checkout-key-123'));
+      },
+    );
+
+    testWidgets(
+      'resolveShopArtworkUrl and ShopScreen render partner /media logos and fallback icons cleanly',
+      (tester) async {
+        expect(
+          resolveShopArtworkUrl(
+            imageAssetKey: '/media/vkusvill.webp',
+            baseUrl: 'https://ecotrack-api-0nri.onrender.com',
+          ),
+          equals('https://ecotrack-api-0nri.onrender.com/media/vkusvill.webp'),
+        );
+        expect(
+          resolveShopArtworkUrl(
+            imageAssetKey: 'shop_partner_generic',
+            partnerLogoAssetKey: '/media/ozon.webp',
+            baseUrl: 'https://ecotrack-api-0nri.onrender.com/api/v1',
+          ),
+          equals('https://ecotrack-api-0nri.onrender.com/media/ozon.webp'),
+        );
+        expect(
+          resolveShopArtworkUrl(
+            imageAssetKey: 'https://cdn.example.com/logo.webp',
+          ),
+          equals('https://cdn.example.com/logo.webp'),
+        );
+        expect(
+          resolveShopArtworkUrl(imageAssetKey: 'shop_streak_freeze'),
+          isNull,
+        );
+
+        final shopRepo = _FakeShopRepo();
+        final profileRepo = _FakeProfileRepo();
+        addTearDown(profileRepo.close);
+
+        shopRepo.catalog = const ShopCatalogResponse(
+          fictionalShopBannerRu: ShopCatalogResponse.defaultBannerRu,
+          categories: <String>['Все', 'Продукты'],
+          items: <ShopCatalogItem>[
+            ShopCatalogItem(
+              id: 'item-vkusvill',
+              sku: 'VV-1',
+              itemType: .partnerCoupon,
+              title: 'Скидка во ВкусВилл',
+              subtitle: 'Партнёрский купон',
+              description: 'Скидка 10%',
+              pricePoints: 150,
+              stockQuantity: 5,
+              maxPerUserPerDay: 2,
+              imageAssetKey: '/media/vkusvill.webp',
+              partner: ShopPartnerSummary(
+                id: 'p-1',
+                slug: 'vkusvill',
+                name: 'ВкусВилл',
+                categoryName: 'Продукты',
+                logoAssetKey: '/media/vkusvill.webp',
+                isFictionalDisclaimer: 'Демо-партнёр',
+              ),
+            ),
+            ShopCatalogItem(
+              id: 'item-freeze',
+              sku: 'FREEZE-1',
+              itemType: .virtualStreakFreeze,
+              title: 'Заморозка серии',
+              subtitle: 'Виртуальный бонус',
+              description: 'Сохраняет серию',
+              pricePoints: 50,
+              maxPerUserPerDay: 1,
+              imageAssetKey: 'shop_streak_freeze',
+            ),
+          ],
+        );
+
+        final bloc = ShopBloc(shopRepo, profileRepo);
+        addTearDown(bloc.close);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: BlocProvider<ShopBloc>.value(
+              value: bloc,
+              child: const ShopScreen(),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(find.byType(Image), findsOneWidget);
+        expect(find.text('Скидка во ВкусВилл'), findsOneWidget);
+        expect(find.text('Заморозка серии'), findsOneWidget);
       },
     );
   });

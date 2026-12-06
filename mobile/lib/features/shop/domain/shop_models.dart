@@ -445,8 +445,9 @@ abstract interface class ShopRepository() {
   });
 
   Future<Result<ShopOrderDetail, AppError>> createOrder(
-    List<({String shopItemId, int quantity})> items,
-  );
+    List<({String shopItemId, int quantity})> items, {
+    String? idempotencyKey,
+  });
 
   Future<Result<ShopOrderListResponse, AppError>> getMyOrders({
     int limit = 20,

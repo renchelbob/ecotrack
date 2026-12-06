@@ -21,6 +21,90 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
+const String _shopApiBaseUrl = String.fromEnvironment(
+  'API_BASE_URL',
+  defaultValue: 'http://127.0.0.1:8000',
+);
+
+/// Resolves partner/item artwork keys into an absolute HTTP(S) image URL when
+/// the backend provides a `/media/...` path or full `http(s)://` URL.
+String? resolveShopArtworkUrl({
+  required String imageAssetKey,
+  String? partnerLogoAssetKey,
+  String baseUrl = _shopApiBaseUrl,
+}) {
+  for (final raw in <String?>[imageAssetKey, partnerLogoAssetKey]) {
+    final candidate = raw?.trim();
+    if (candidate == null || candidate.isEmpty) {
+      continue;
+    }
+    if (candidate.startsWith('http://') || candidate.startsWith('https://')) {
+      return candidate;
+    }
+    if (candidate.startsWith('/media/')) {
+      final base = Uri.tryParse(baseUrl.trim());
+      if (base != null && base.hasScheme && base.host.isNotEmpty) {
+        return base.resolve(candidate).toString();
+      }
+    }
+  }
+  return null;
+}
+
+final class const _ShopArtwork({
+  required final ShopItemType itemType,
+  required final String imageAssetKey,
+  final String? partnerLogoAssetKey,
+  required final double size,
+  required final double iconSize,
+  required final Color iconColor,
+  final double borderRadius = 12,
+  final bool isCircular = false,
+  final Color fallbackBackgroundColor = EcoColors.surfacePlaceholder,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.all(
+      .circular(isCircular ? size / 2 : borderRadius),
+    );
+    final fallback = DecoratedBox(
+      decoration: BoxDecoration(
+        color: fallbackBackgroundColor,
+        shape: isCircular ? .circle : .rectangle,
+        borderRadius: isCircular ? null : radius,
+      ),
+      child: Center(
+        child: Icon(
+          _iconForShopItem(itemType, imageAssetKey),
+          size: iconSize,
+          color: iconColor,
+        ),
+      ),
+    );
+    final url = resolveShopArtworkUrl(
+      imageAssetKey: imageAssetKey,
+      partnerLogoAssetKey: partnerLogoAssetKey,
+    );
+    if (url == null) {
+      return SizedBox(width: size, height: size, child: fallback);
+    }
+    return SizedBox(
+      width: size,
+      height: size,
+      child: ClipRRect(
+        borderRadius: radius,
+        child: Image.network(
+          url,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => fallback,
+        ),
+      ),
+    );
+  }
+}
+
 IconData _iconForShopItem(ShopItemType type, String imageAssetKey) {
   if (imageAssetKey.contains('coffee') || imageAssetKey.contains('cafe')) {
     return PhosphorIconsRegular.coffee;
@@ -92,20 +176,13 @@ final class _ShopScreenState() extends State<ShopScreen> {
             children: [
               Row(
                 children: [
-                  SizedBox(
-                    width: 48,
-                    height: 48,
-                    child: DecoratedBox(
-                      decoration: const BoxDecoration(
-                        color: EcoColors.surfacePlaceholder,
-                        borderRadius: .all(.circular(12)),
-                      ),
-                      child: Icon(
-                        _iconForShopItem(item.itemType, item.imageAssetKey),
-                        size: 24,
-                        color: stage.primary,
-                      ),
-                    ),
+                  _ShopArtwork(
+                    itemType: item.itemType,
+                    imageAssetKey: item.imageAssetKey,
+                    partnerLogoAssetKey: item.partner?.logoAssetKey,
+                    size: 48,
+                    iconSize: 24,
+                    iconColor: stage.primary,
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -522,23 +599,15 @@ final class const _TicketCatalogCard({
                       child: Stack(
                         children: [
                           Center(
-                            child: SizedBox(
-                              width: 52,
-                              height: 52,
-                              child: DecoratedBox(
-                                decoration: const BoxDecoration(
-                                  color: EcoColors.surfacePrimary,
-                                  shape: .circle,
-                                ),
-                                child: Icon(
-                                  _iconForShopItem(
-                                    item.itemType,
-                                    item.imageAssetKey,
-                                  ),
-                                  size: 26,
-                                  color: stage.primary,
-                                ),
-                              ),
+                            child: _ShopArtwork(
+                              itemType: item.itemType,
+                              imageAssetKey: item.imageAssetKey,
+                              partnerLogoAssetKey: item.partner?.logoAssetKey,
+                              size: 52,
+                              iconSize: 26,
+                              iconColor: stage.primary,
+                              isCircular: true,
+                              fallbackBackgroundColor: EcoColors.surfacePrimary,
                             ),
                           ),
                           Positioned(
@@ -1045,20 +1114,13 @@ final class const _CartLineRow({
       padding: const .all(14),
       child: Row(
         children: [
-          SizedBox(
-            width: 44,
-            height: 44,
-            child: DecoratedBox(
-              decoration: const BoxDecoration(
-                color: EcoColors.surfacePlaceholder,
-                borderRadius: .all(.circular(12)),
-              ),
-              child: Icon(
-                _iconForShopItem(line.item.itemType, line.item.imageAssetKey),
-                size: 20,
-                color: stage.primary,
-              ),
-            ),
+          _ShopArtwork(
+            itemType: line.item.itemType,
+            imageAssetKey: line.item.imageAssetKey,
+            partnerLogoAssetKey: line.item.partner?.logoAssetKey,
+            size: 44,
+            iconSize: 20,
+            iconColor: stage.primary,
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -1301,6 +1363,7 @@ final class _OrdersScreenScaffoldState() extends State<_OrdersScreenScaffold> {
                                   order: entry.order,
                                   line: entry.line,
                                   partnerName: partnerName,
+                                  catalogItem: catalogMatch,
                                 );
                               },
                             ),
@@ -1320,6 +1383,7 @@ final class const _OrderTicketCard({
   required final ShopOrderDetail order,
   required final ShopOrderLineItem line,
   required final String partnerName,
+  final ShopCatalogItem? catalogItem,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
@@ -1341,49 +1405,69 @@ final class const _OrderTicketCard({
         children: [
           Padding(
             padding: const .fromLTRB(16, 14, 16, 4),
-            child: Column(
+            child: Row(
               crossAxisAlignment: .start,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        partnerName.toUpperCase(),
-                        maxLines: 1,
-                        overflow: .ellipsis,
-                        style: EcoTypography.micro.copyWith(
-                          color: stage.primary,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: isActive
-                            ? stage.softTint
-                            : EcoColors.surfaceMuted,
-                        borderRadius: const .all(.circular(999)),
-                      ),
-                      child: Padding(
-                        padding: const .symmetric(horizontal: 10, vertical: 4),
-                        child: Text(
-                          order.status.labelRu,
-                          style: EcoTypography.micro.copyWith(
-                            color: isActive
-                                ? stage.primary
-                                : EcoColors.inkSecondary,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                _ShopArtwork(
+                  itemType: catalogItem?.itemType ?? line.itemType,
+                  imageAssetKey: catalogItem?.imageAssetKey ?? '',
+                  partnerLogoAssetKey: catalogItem?.partner?.logoAssetKey,
+                  size: 40,
+                  iconSize: 20,
+                  iconColor: stage.primary,
+                  borderRadius: 10,
                 ),
-                const SizedBox(height: 6),
-                Text(line.title, style: EcoTypography.sectionTitle),
-                if (expiresLabel != null) ...[
-                  const SizedBox(height: 4),
-                  Text(expiresLabel, style: EcoTypography.caption),
-                ],
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: .start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              partnerName.toUpperCase(),
+                              maxLines: 1,
+                              overflow: .ellipsis,
+                              style: EcoTypography.micro.copyWith(
+                                color: stage.primary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: isActive
+                                  ? stage.softTint
+                                  : EcoColors.surfaceMuted,
+                              borderRadius: const .all(.circular(999)),
+                            ),
+                            child: Padding(
+                              padding: const .symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              child: Text(
+                                order.status.labelRu,
+                                style: EcoTypography.micro.copyWith(
+                                  color: isActive
+                                      ? stage.primary
+                                      : EcoColors.inkSecondary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(line.title, style: EcoTypography.sectionTitle),
+                      if (expiresLabel != null) ...[
+                        const SizedBox(height: 4),
+                        Text(expiresLabel, style: EcoTypography.caption),
+                      ],
+                    ],
+                  ),
+                ),
               ],
             ),
           ),

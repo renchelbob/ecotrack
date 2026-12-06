@@ -46,13 +46,13 @@ final class AuthRepositoryImpl(
         : null;
     final storedLabMode = await _tokenStore.getIsForeignLabMode();
     final storedExpiresIn = await _tokenStore.getExpiresInSeconds();
-    var resolvedExpiresIn = storedExpiresIn ?? 900;
+    int? profileExpiresIn;
 
     final profileRes = await _dioClient.get<UserProfile>(
       '/api/v1/users/me',
       parser: (data) => _parseOrThrow(data, (map) {
         if (map['expires_in_seconds'] case final num rawExpires) {
-          resolvedExpiresIn = rawExpires.toInt();
+          profileExpiresIn = rawExpires.toInt();
         }
         final hasServerProvider = map['auth_provider'] is String;
         final hasServerLabMode = map['is_foreign_provider_lab_mode'] is bool;
@@ -70,13 +70,24 @@ final class AuthRepositoryImpl(
 
     switch (profileRes) {
       case Ok(:final value):
-        await _tokenStore.saveTokens(
-          accessToken: accessToken,
-          refreshToken: refreshToken,
-          expiresInSeconds: resolvedExpiresIn,
+        await _tokenStore.saveSessionMetadata(
+          expiresInSeconds: profileExpiresIn,
           authProvider: value.authProvider.wireName,
           isForeignProviderLabMode: value.isForeignProviderLabMode,
         );
+        final latestAccessToken = await _tokenStore.getAccessToken();
+        final latestRefreshToken = await _tokenStore.getRefreshToken();
+        if (latestAccessToken == null ||
+            latestAccessToken.isEmpty ||
+            latestRefreshToken == null ||
+            latestRefreshToken.isEmpty) {
+          return Err(AppError.fromCode('AUTH_TOKEN_EXPIRED'));
+        }
+        final latestExpiresIn =
+            profileExpiresIn ??
+            await _tokenStore.getExpiresInSeconds() ??
+            storedExpiresIn ??
+            900;
         await _profileRepo.cacheProfile(
           value,
           authProvider: value.authProvider,
@@ -84,9 +95,9 @@ final class AuthRepositoryImpl(
         );
         return Ok(
           AuthSession(
-            accessToken: accessToken,
-            refreshToken: refreshToken,
-            expiresInSeconds: resolvedExpiresIn,
+            accessToken: latestAccessToken,
+            refreshToken: latestRefreshToken,
+            expiresInSeconds: latestExpiresIn,
             isForeignProviderLabMode: value.isForeignProviderLabMode,
             labModeWarningBanner: value.isForeignProviderLabMode
                 ? _defaultGoogleLabBanner
@@ -96,14 +107,25 @@ final class AuthRepositoryImpl(
         );
       case Err(:final error):
         if (_isOfflineError(error) && cachedProfile != null) {
+          final currentAccess = await _tokenStore.getAccessToken();
+          final currentRefresh = await _tokenStore.getRefreshToken();
+          if (currentAccess == null ||
+              currentAccess.isEmpty ||
+              currentRefresh == null ||
+              currentRefresh.isEmpty) {
+            return Err(error);
+          }
           final offlineLabMode =
               cachedProfile.isForeignProviderLabMode ||
               (storedLabMode ?? false);
           return Ok(
             AuthSession(
-              accessToken: accessToken,
-              refreshToken: refreshToken,
-              expiresInSeconds: resolvedExpiresIn,
+              accessToken: currentAccess,
+              refreshToken: currentRefresh,
+              expiresInSeconds:
+                  await _tokenStore.getExpiresInSeconds() ??
+                  storedExpiresIn ??
+                  900,
               isForeignProviderLabMode: offlineLabMode,
               labModeWarningBanner: offlineLabMode
                   ? _defaultGoogleLabBanner
@@ -171,6 +193,7 @@ final class AuthRepositoryImpl(
         expiresInSeconds: value.expiresInSeconds,
         authProvider: provider.wireName,
         isForeignProviderLabMode: value.isForeignProviderLabMode,
+        startNewSession: true,
       );
       await _profileRepo.cacheProfile(
         value.user,

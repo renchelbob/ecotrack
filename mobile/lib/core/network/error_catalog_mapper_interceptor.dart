@@ -13,6 +13,11 @@ final class ErrorCatalogMapperInterceptor({
   void onError(DioException err, ErrorInterceptorHandler handler) {
     final appError = mapDioException(err);
     var nextErr = err.copyWith(error: appError);
+    if (err.requestOptions.extra[TokenRefreshInterceptor.staleSessionKey] ==
+        true) {
+      handler.next(nextErr);
+      return;
+    }
     switch (appError.clientAction) {
       case ClientErrorAction.forceLogout:
         final alreadyNotified =
