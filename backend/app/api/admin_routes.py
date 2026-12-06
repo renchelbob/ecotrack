@@ -1,4 +1,5 @@
 import secrets
+from datetime import date, timedelta
 from typing import Annotated, Any
 from urllib.parse import urlencode
 from uuid import UUID
@@ -12,6 +13,7 @@ from app.api.admin_views import render_admin_page
 from app.api.dependencies import Db
 from app.application import media_service
 from app.config import Settings
+from app.infrastructure.db.repositories import social_repo
 
 router = APIRouter(prefix="/admin", include_in_schema=False)
 basic_auth = HTTPBasic(auto_error=False)
@@ -106,6 +108,7 @@ async def admin_dashboard(
     connection: Db,
     edit_item: UUID | None = None,
     edit_partner: UUID | None = None,
+    edit_challenge: UUID | None = None,
     msg: str | None = None,
     err: str | None = None,
 ) -> HTMLResponse:
@@ -115,17 +118,34 @@ async def admin_dashboard(
     item_rows = await connection.fetch(
         "SELECT * FROM shop_items ORDER BY sort_order ASC, title ASC"
     )
+    challenge_rows = await connection.fetch(
+        """
+        SELECT c.*, COALESCE(cnt.participants_count, 0) AS participants_count
+        FROM shared_forest_challenges c
+        LEFT JOIN (
+            SELECT challenge_id, count(*) AS participants_count
+            FROM shared_forest_contributions
+            GROUP BY challenge_id
+        ) cnt ON cnt.challenge_id = c.id
+        ORDER BY c.iso_year DESC, c.iso_week DESC
+        LIMIT 24
+        """
+    )
     media = await media_service.list_media(connection)
     partners: list[dict[str, Any]] = [dict(r) for r in partner_rows]
     items: list[dict[str, Any]] = [dict(r) for r in item_rows]
+    challenges: list[dict[str, Any]] = [dict(r) for r in challenge_rows]
     editing_item = next((it for it in items if it["id"] == edit_item), None)
     editing_partner = next((p for p in partners if p["id"] == edit_partner), None)
+    editing_challenge = next((c for c in challenges if c["id"] == edit_challenge), None)
     html = render_admin_page(
         partners=partners,
         items=items,
         media=media,
+        challenges=challenges,
         edit_item=editing_item,
         edit_partner=editing_partner,
+        edit_challenge=editing_challenge,
         msg=msg,
         err=err,
     )
@@ -303,6 +323,70 @@ async def toggle_item(_admin: AdminUser, item_id: UUID, connection: Db) -> Redir
         item_id,
     )
     return _redirect("items", msg="Статус товара обновлён")
+
+
+@router.post("/challenges/save")
+async def save_challenge(
+    _admin: AdminUser,
+    connection: Db,
+    challenge_id: Annotated[str, Form()] = "",
+    week_date: Annotated[str, Form()] = "",
+    title_ru: Annotated[str, Form()] = "",
+    target_co2_saved_grams: Annotated[int, Form()] = 10000,
+    reward_points: Annotated[int, Form()] = 100,
+) -> RedirectResponse:
+    try:
+        day = date.fromisoformat(week_date.strip())
+        iso = day.isocalendar()
+        week_start = day - timedelta(days=day.weekday())
+        week_end = week_start + timedelta(days=6)
+        cid = _parse_optional_uuid(challenge_id)
+        async with connection.transaction():
+            if cid is None:
+                saved_id = await connection.fetchval(
+                    """
+                    INSERT INTO shared_forest_challenges (
+                        iso_year, iso_week, week_start_date, week_end_date,
+                        title_ru, target_co2_saved_grams, reward_points
+                    ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+                    ON CONFLICT (iso_year, iso_week) DO UPDATE
+                    SET title_ru = EXCLUDED.title_ru,
+                        target_co2_saved_grams = EXCLUDED.target_co2_saved_grams,
+                        reward_points = EXCLUDED.reward_points
+                    RETURNING id
+                    """,
+                    iso.year,
+                    iso.week,
+                    week_start,
+                    week_end,
+                    title_ru.strip(),
+                    target_co2_saved_grams,
+                    reward_points,
+                )
+            else:
+                saved_id = await connection.fetchval(
+                    """
+                    UPDATE shared_forest_challenges
+                    SET iso_year = $2, iso_week = $3, week_start_date = $4,
+                        week_end_date = $5, title_ru = $6,
+                        target_co2_saved_grams = $7, reward_points = $8
+                    WHERE id = $1
+                    RETURNING id
+                    """,
+                    cid,
+                    iso.year,
+                    iso.week,
+                    week_start,
+                    week_end,
+                    title_ru.strip(),
+                    target_co2_saved_grams,
+                    reward_points,
+                )
+            if isinstance(saved_id, UUID):
+                await social_repo.complete_challenge(connection, saved_id)
+        return _redirect("challenges", msg=f"Событие «{title_ru.strip()}» сохранено")
+    except (ValueError, asyncpg.PostgresError) as exc:
+        return _redirect("challenges", err=f"Ошибка сохранения события: {exc}")
 
 
 @router.post("/media/upload")

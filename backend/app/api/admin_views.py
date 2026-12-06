@@ -1,3 +1,4 @@
+from datetime import date
 from html import escape
 from typing import Any
 from uuid import UUID
@@ -306,13 +307,87 @@ def _render_media_section(media: list[MediaSummary]) -> str:
     """
 
 
+def _render_challenge_form(editing: dict[str, Any] | None) -> str:
+    e = editing or {}
+    cid = str(e["id"]) if "id" in e else ""
+    heading = (
+        f"Редактирование события: {_esc(e['title_ru'])}"
+        if cid
+        else "Новое / обновить недельное событие"
+    )
+    cancel = '<a class="btn" href="/admin#challenges">Отмена</a>' if cid else ""
+    default_date = str(e["week_start_date"]) if "week_start_date" in e else date.today().isoformat()
+    title_val = _esc(e.get("title_ru", ""))
+    target_val = _esc(e.get("target_co2_saved_grams", 10000))
+    reward_val = _esc(e.get("reward_points", 100))
+    submit_txt = "Сохранить событие" if cid else "Создать / обновить событие"
+    return f"""
+    <h3>{heading}</h3>
+    <form class="grid" method="post" action="/admin/challenges/save">
+      <input type="hidden" name="challenge_id" value="{_esc(cid)}">
+      <div class="field"><label>Любая дата нужной недели</label>
+        <input name="week_date" type="date" required value="{_esc(default_date)}"></div>
+      <div class="field"><label>Название события</label>
+        <input name="title_ru" required maxlength="120"
+               placeholder="Зелёная неделя в Кирове" value="{title_val}"></div>
+      <div class="field"><label>Цель CO₂ (граммы, 1000 = 1 кг)</label>
+        <input name="target_co2_saved_grams" type="number" min="100"
+               required value="{target_val}"></div>
+      <div class="field"><label>Награда каждому участнику (баллы)</label>
+        <input name="reward_points" type="number" min="1" max="10000"
+               required value="{reward_val}"></div>
+      <div class="actions">
+        <button class="primary" type="submit">{submit_txt}</button>
+        {cancel}
+      </div>
+    </form>
+    """
+
+
+def _render_challenges_table(challenges: list[dict[str, Any]]) -> str:
+    rows: list[str] = []
+    for ch in challenges:
+        done = bool(ch["is_completed"])
+        badge = (
+            '<span class="badge on">Выполнен</span>'
+            if done
+            else '<span class="badge off">Активно</span>'
+        )
+        cur = int(ch["current_co2_saved_grams"])
+        tgt = int(ch["target_co2_saved_grams"])
+        pct = min(100, int(cur * 100 / tgt)) if tgt > 0 else 0
+        week_lbl = f"{ch['iso_year']}-W{int(ch['iso_week']):02d}"
+        dates_lbl = f"{ch['week_start_date']} .. {ch['week_end_date']}"
+        progress = f"{cur / 1000:.2f} / {tgt / 1000:.2f} кг ({pct}%)"
+        rows.append(
+            f"<tr>"
+            f"<td class=\"num\"><b>{_esc(week_lbl)}</b>"
+            f"<div class=\"sub\">{_esc(dates_lbl)}</div></td>"
+            f"<td><b>{_esc(ch['title_ru'])}</b></td>"
+            f"<td class=\"num\">{progress}</td>"
+            f"<td class=\"num\"><b>+{ch['reward_points']}</b></td>"
+            f"<td class=\"num\">{ch['participants_count']}</td>"
+            f"<td>{badge}</td>"
+            f"<td><a class=\"btn sm\" href=\"/admin?edit_challenge={ch['id']}#challenges\">"
+            f"Изм.</a></td></tr>"
+        )
+    return (
+        "<table><thead><tr>"
+        "<th>Неделя</th><th>Название</th><th>Прогресс CO₂</th><th>Награда</th>"
+        f"<th>Участники</th><th>Статус</th><th>Действия</th>"
+        f"</tr></thead><tbody>{''.join(rows)}</tbody></table>"
+    )
+
+
 def render_admin_page(
     *,
     partners: list[dict[str, Any]],
     items: list[dict[str, Any]],
     media: list[MediaSummary],
+    challenges: list[dict[str, Any]],
     edit_item: dict[str, Any] | None = None,
     edit_partner: dict[str, Any] | None = None,
+    edit_challenge: dict[str, Any] | None = None,
     msg: str | None = None,
     err: str | None = None,
 ) -> str:
@@ -328,13 +403,14 @@ def render_admin_page(
     return f"""<!doctype html>
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>EcoTrack Admin — Магазин</title><style>{CSS}</style></head>
+<title>EcoTrack Admin</title><style>{CSS}</style></head>
 <body><div class="wrap">
   <header>
-    <h1>EcoTrack · Админка магазина</h1>
+    <h1>EcoTrack · Админка</h1>
     <nav>
       <a href="#items">Товары ({len(items)})</a>
       <a href="#partners">Партнёры ({len(partners)})</a>
+      <a href="#challenges">События ({len(challenges)})</a>
       <a href="#media">Медиа ({len(media)})</a>
     </nav>
   </header>
@@ -343,6 +419,7 @@ def render_admin_page(
     <div class="stat"><b>{active_items} / {len(items)}</b><span>Активных товаров</span></div>
     <div class="stat"><b>{active_partners} / {len(partners)}</b>
       <span>Активных партнёров</span></div>
+    <div class="stat"><b>{len(challenges)}</b><span>Совместных событий</span></div>
     <div class="stat"><b>{len(media)}</b><span>Логотипов ({media_kb:.1f} КБ в Neon)</span></div>
   </div>
   <section id="items">
@@ -354,6 +431,11 @@ def render_admin_page(
     <h2>Партнёры</h2>
     {_render_partner_form(edit_partner)}
     {_render_partners_table(partners)}
+  </section>
+  <section id="challenges">
+    <h2>Совместные события (Общий лес · CO₂)</h2>
+    {_render_challenge_form(edit_challenge)}
+    {_render_challenges_table(challenges)}
   </section>
   <section id="media">
     <h2>Медиатека логотипов (PostgreSQL / Neon)</h2>
