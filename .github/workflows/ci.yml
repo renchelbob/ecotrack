@@ -189,6 +189,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: "3.50.1"
           cache: true
 
       - name: Execute Flutter format, analyze and tests
@@ -197,7 +198,7 @@ jobs:
         env:
           NO_PROXY: 127.0.0.1,localhost
         run: |
-          flutter pub get
+          flutter pub get --enforce-lockfile
           dart format --output=none --set-exit-if-changed lib test
           flutter analyze --fatal-infos --fatal-warnings
           dart analyze --fatal-infos --fatal-warnings

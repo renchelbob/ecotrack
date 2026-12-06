@@ -61,9 +61,16 @@ htmlcov/
 
 # Environment & Secrets (NEVER COMMIT REAL SECRETS)
 .env
+**/.env
+.env.*
+**/.env.*
+!.env.example
+!**/.env.example
 *.pem
 *.key
 secrets/
+google-services.json
+**/google-services.json
 
 # SQLite Databases & WAL files
 *.db
