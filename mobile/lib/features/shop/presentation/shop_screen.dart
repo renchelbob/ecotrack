@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:ecotrack_mobile/core/analytics/analytics_service.dart';
 import 'package:ecotrack_mobile/core/cache/shop_media_cache.dart';
 import 'package:ecotrack_mobile/core/error/eco_error_banner_presenter.dart';
 import 'package:ecotrack_mobile/core/theme/eco_colors.dart';
@@ -1469,6 +1470,7 @@ final class _OrdersScreenScaffoldState() extends State<_OrdersScreenScaffold> {
                                   line: entry.line,
                                   partnerName: partnerName,
                                   catalogItem: catalogMatch,
+                                  offlineCached: state.isOrdersOfflineCached,
                                 );
                               },
                             ),
@@ -1489,7 +1491,16 @@ final class const _OrderTicketCard({
   required final ShopOrderLineItem line,
   required final String partnerName,
   final ShopCatalogItem? catalogItem,
+  final bool offlineCached = false,
 }) extends StatelessWidget {
+  AnalyticsService? _readAnalytics(BuildContext context) {
+    try {
+      return context.read<AnalyticsService>();
+    } on ProviderNotFoundException {
+      return null;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final stage = EcoStageTheme.stageOf(context);
@@ -1584,21 +1595,27 @@ final class const _OrderTicketCard({
             padding: const .fromLTRB(16, 0, 16, 14),
             child: isQrTab
                 ? ElevatedButton.icon(
-                    onPressed: () => unawaited(
-                      EcoQrDialog.show(
-                        context,
-                        title: line.title,
-                        partnerLabel: partnerName,
-                        statusLabel: order.status.labelRu,
-                        expiresLabel: expiresLabel,
-                        qrData: line.qrPayload.isNotEmpty
-                            ? line.qrPayload
-                            : line.couponCode,
-                        copyCode: line.couponCode.isNotEmpty
-                            ? line.couponCode
-                            : line.qrPayload,
-                      ),
-                    ),
+                    onPressed: () {
+                      _readAnalytics(context)?.trackCouponQrOpened(
+                        deliveryType: 'qr',
+                        offlineCached: offlineCached,
+                      );
+                      unawaited(
+                        EcoQrDialog.show(
+                          context,
+                          title: line.title,
+                          partnerLabel: partnerName,
+                          statusLabel: order.status.labelRu,
+                          expiresLabel: expiresLabel,
+                          qrData: line.qrPayload.isNotEmpty
+                              ? line.qrPayload
+                              : line.couponCode,
+                          copyCode: line.couponCode.isNotEmpty
+                              ? line.couponCode
+                              : line.qrPayload,
+                        ),
+                      );
+                    },
                     icon: const Icon(PhosphorIconsRegular.qrCode, size: 18),
                     label: const Text('Показать QR-код'),
                   )
@@ -1610,6 +1627,10 @@ final class const _OrderTicketCard({
                       borderRadius: const .all(.circular(12)),
                       child: InkWell(
                         onTap: () async {
+                          _readAnalytics(context)?.trackCouponQrOpened(
+                            deliveryType: 'promo',
+                            offlineCached: offlineCached,
+                          );
                           await Clipboard.setData(
                             ClipboardData(text: line.couponCode),
                           );

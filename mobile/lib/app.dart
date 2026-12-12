@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ecotrack_mobile/core/analytics/analytics_service.dart';
 import 'package:ecotrack_mobile/core/di/app_dependencies.dart';
 import 'package:ecotrack_mobile/core/error/app_error.dart';
 import 'package:ecotrack_mobile/core/error/eco_error_banner_presenter.dart';
@@ -150,7 +151,16 @@ final class _EcoTrackAppState()
     deps.outboxDispatcher.startWorker();
     deps.stepSensorBridge.startLivePedometer();
     unawaited(_syncPushTokenBestEffort(deps));
+    unawaited(_syncAnalyticsSession(deps));
     return Future<void>.value();
+  }
+
+  Future<void> _syncAnalyticsSession(AppDependencies deps) async {
+    try {
+      await deps.profileRepository.getExperimentAssignment();
+    } on Exception {
+      return;
+    }
   }
 
   Future<void> _syncPushTokenBestEffort(AppDependencies deps) async {
@@ -200,6 +210,18 @@ final class _EcoTrackAppState()
 
   void _onAuthStateChanged(AppDependencies deps, AuthState nextState) {
     _isCheckingGateSession = false;
+    if (nextState is AuthConsentResolutionRequired) {
+      unawaited(deps.analyticsService.setConsentActive(false));
+    } else if (nextState is AuthAuthenticated) {
+      unawaited(
+        deps.analyticsService.setConsentActive(
+          nextState.profile.is152fzConsentActive,
+        ),
+      );
+      if (nextState.profile.is152fzConsentActive) {
+        unawaited(_syncAnalyticsSession(deps));
+      }
+    }
     final nextUserId = _extractUserId(nextState);
     final userChanged =
         nextUserId != null && _lastUserId != null && nextUserId != _lastUserId;
@@ -267,6 +289,7 @@ final class _EcoTrackAppState()
     deps.stepSensorBridge.resetSessionState();
     await deps.gpsForegroundService.resetSessionState();
     _syncStatusCubit.reset();
+    unawaited(deps.analyticsService.syncExperimentAssignment(null));
   }
 
   @override
@@ -298,6 +321,9 @@ final class _EcoTrackAppState()
     final deps = widget.dependencies;
     return MultiRepositoryProvider(
       providers: [
+        RepositoryProvider<AnalyticsService>.value(
+          value: deps.analyticsService,
+        ),
         RepositoryProvider<AuthRepository>.value(value: deps.authRepository),
         RepositoryProvider<ProfileRepository>.value(
           value: deps.profileRepository,
@@ -317,8 +343,11 @@ final class _EcoTrackAppState()
           BlocProvider<AuthBloc>.value(value: _authBloc),
           BlocProvider<SyncStatusCubit>.value(value: _syncStatusCubit),
           BlocProvider<HomeCubit>(
-            create: (_) =>
-                HomeCubit(deps.profileRepository, deps.mapActivityRepository),
+            create: (_) => HomeCubit(
+              deps.profileRepository,
+              deps.mapActivityRepository,
+              deps.analyticsService,
+            ),
           ),
           BlocProvider<StatsCubit>(
             create: (_) => StatsCubit(
@@ -326,17 +355,23 @@ final class _EcoTrackAppState()
               deps.friendsRepository,
               deps.mapActivityRepository,
               () => deps.lastStatsOfflineCachedAtMs,
+              deps.analyticsService,
             ),
           ),
           BlocProvider<MapActivityBloc>(
             create: (_) => MapActivityBloc(
               deps.mapActivityRepository,
               deps.profileRepository,
+              deps.analyticsService,
             ),
           ),
           BlocProvider<ShopBloc>(
-            create: (_) =>
-                ShopBloc(deps.shopRepository, deps.profileRepository),
+            create: (_) => ShopBloc(
+              deps.shopRepository,
+              deps.profileRepository,
+              deps.analyticsService,
+              () => deps.lastShopOrdersFromCache,
+            ),
           ),
           BlocProvider<ProfileSettingsCubit>(
             create: (_) => ProfileSettingsCubit(
@@ -354,7 +389,8 @@ final class _EcoTrackAppState()
             ),
           ),
           BlocProvider<FriendsCubit>(
-            create: (_) => FriendsCubit(deps.friendsRepository),
+            create: (_) =>
+                FriendsCubit(deps.friendsRepository, deps.analyticsService),
           ),
           BlocProvider<VehicleCubit>(
             create: (_) => VehicleCubit(deps.profileRepository),

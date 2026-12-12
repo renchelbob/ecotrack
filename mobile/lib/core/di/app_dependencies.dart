@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:ecotrack_mobile/core/analytics/analytics_service.dart';
+import 'package:ecotrack_mobile/core/analytics/appmetrica_analytics_service.dart';
 import 'package:ecotrack_mobile/core/database/outbox_dispatcher.dart';
 import 'package:ecotrack_mobile/core/database/sqlite_database.dart';
 import 'package:ecotrack_mobile/core/error/app_error.dart';
@@ -41,6 +43,7 @@ final class const SensorAndPushDependencies({
   required final GpsForegroundService gpsForegroundService,
   required final PushProvider pushProvider,
   required final AppSessionCallbacks sessionCallbacks,
+  final AnalyticsService? analyticsService,
 });
 
 final class const RepositoryDependencies({
@@ -67,6 +70,8 @@ final class const AppDependencies({
       platform.gpsForegroundService;
   PushProvider get pushProvider => platform.pushProvider;
   AppSessionCallbacks get sessionCallbacks => platform.sessionCallbacks;
+  AnalyticsService get analyticsService =>
+      platform.analyticsService ?? NoopAnalyticsService();
 
   AuthRepository get authRepository => repositories.authRepository;
   ProfileRepository get profileRepository => repositories.profileRepository;
@@ -84,12 +89,21 @@ final class const AppDependencies({
     return null;
   }
 
+  bool get lastShopOrdersFromCache {
+    final repo = shopRepository;
+    if (repo is ShopRepositoryImpl) {
+      return repo.lastOrdersFromCache;
+    }
+    return false;
+  }
+
   static Future<AppDependencies> create({
     SqliteDatabase? overrideDb,
     TokenStore? overrideTokenStore,
     DioClient? overrideDioClient,
     OAuthPkceClient? overridePkceClient,
     PushProvider? overridePushProvider,
+    AnalyticsService? overrideAnalyticsService,
   }) async {
     final db = overrideDb ?? SqliteDatabase.instance;
     if (!db.isInitialized) {
@@ -99,6 +113,11 @@ final class const AppDependencies({
     final catalog = ErrorCatalogRegistry.instance;
     final tokenStore = overrideTokenStore ?? SecureTokenStore();
     final callbacks = AppSessionCallbacks();
+    final analytics = overrideAnalyticsService ?? AppMetricaAnalyticsService();
+    unawaited(() async {
+      final seed = await tokenStore.getOrCreateDeviceFingerprint();
+      analytics.setPreAuthSeed(seed);
+    }());
 
     final dioClient =
         overrideDioClient ??
@@ -114,6 +133,11 @@ final class const AppDependencies({
       onForceLogout: () => callbacks.onForceLogout?.call(),
       onGateError: (err) => callbacks.onGateError?.call(err),
       onPermanentError: (err) => callbacks.onPermanentError?.call(err),
+      onDailyStepsReplayed: (steps, co2) => analytics.trackStepsSynced(
+        validatedSteps: steps,
+        co2SavedGrams: co2,
+        offlineReplay: true,
+      ),
     );
 
     final stepBridge = StepSensorBridge(db: db, outboxDispatcher: outbox);
@@ -133,6 +157,7 @@ final class const AppDependencies({
       gpsService: gpsService,
       stepBridge: stepBridge,
       pushProvider: pushProvider,
+      analyticsService: analytics,
     );
     gpsService.onNotificationStopped = () async {
       await profileRepo.updateProfile(
@@ -146,6 +171,7 @@ final class const AppDependencies({
       profileRepo,
       overridePkceClient ?? OAuthPkceClient(),
       pushProvider,
+      analytics,
     );
     final mapRepo = MapRepositoryImpl(
       dioClient,
@@ -153,6 +179,8 @@ final class const AppDependencies({
       outbox,
       stepBridge,
       gpsService,
+      null,
+      analytics,
     );
     final statsRepo = StatsRepositoryImpl(dioClient, null, db);
     final shopRepo = ShopRepositoryImpl(dioClient);
@@ -170,6 +198,7 @@ final class const AppDependencies({
         gpsForegroundService: gpsService,
         pushProvider: pushProvider,
         sessionCallbacks: callbacks,
+        analyticsService: analytics,
       ),
       repositories: RepositoryDependencies(
         authRepository: authRepo,

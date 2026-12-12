@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:ecotrack_mobile/core/analytics/analytics_service.dart';
 import 'package:ecotrack_mobile/core/error/eco_error_banner_presenter.dart';
 import 'package:ecotrack_mobile/core/theme/eco_colors.dart';
 import 'package:ecotrack_mobile/core/theme/eco_theme.dart';
@@ -10,6 +11,8 @@ import 'package:ecotrack_mobile/features/auth_fz152/domain/auth_models.dart';
 import 'package:ecotrack_mobile/features/auth_fz152/presentation/auth_bloc.dart';
 import 'package:ecotrack_mobile/features/auth_fz152/presentation/fz152_consent_modal.dart';
 import 'package:ecotrack_mobile/features/profile_social/domain/profile_models.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
@@ -22,6 +25,7 @@ typedef MascotWidgetBuilder = Widget Function(
 
 final class const OnboardingScreen({
   final int initialStep = 1,
+  final String? entrySource,
   final MascotWidgetBuilder? mascotBuilder,
   final Future<bool> Function()? onRequestStepsPermission,
   final Future<bool> Function()? onRequestGpsPermission,
@@ -38,12 +42,36 @@ final class _OnboardingScreenState() extends State<OnboardingScreen> {
   String? _stepsPermissionError;
   bool _gpsTrackingConsent = false;
   bool _fz152ConsentAccepted = false;
+  bool _initialAnalyticsTracked = false;
+
+  AnalyticsService? get _analytics {
+    try {
+      return context.read<AnalyticsService>();
+    } on ProviderNotFoundException {
+      return null;
+    }
+  }
+
+  String _resolvedEntrySource() => switch (widget.entrySource) {
+    'qr_coffee' || 'telegram' || 'organic' => widget.entrySource ?? 'organic',
+    _ => 'organic',
+  };
 
   @override
   void initState() {
     super.initState();
     _currentPage = (widget.initialStep - 1).clamp(0, 2);
     _pageController = PageController(initialPage: _currentPage);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initialAnalyticsTracked) {
+      _initialAnalyticsTracked = true;
+      _analytics?.trackOnboardingStarted(source: _resolvedEntrySource());
+      _analytics?.trackOnboardingStepViewed(_currentPage + 1);
+    }
   }
 
   @override
@@ -102,6 +130,15 @@ final class _OnboardingScreenState() extends State<OnboardingScreen> {
   Future<void> _requestStepAccess() async {
     final callback = widget.onRequestStepsPermission;
     final granted = callback == null || await callback();
+    if (granted) {
+      final sensorType = defaultTargetPlatform == TargetPlatform.android
+          ? 'health_connect'
+          : 'pedometer';
+      _analytics?.trackSensorPermissionGranted(
+        sensorType: sensorType,
+        gpsOptIn: _gpsTrackingConsent,
+      );
+    }
     if (mounted) {
       setState(() {
         _stepsPermissionGranted = granted;
@@ -149,7 +186,10 @@ final class _OnboardingScreenState() extends State<OnboardingScreen> {
       backgroundColor: EcoColors.canvas,
       body: PageView(
         controller: _pageController,
-        onPageChanged: (idx) => setState(() => _currentPage = idx),
+        onPageChanged: (idx) {
+          setState(() => _currentPage = idx);
+          _analytics?.trackOnboardingStepViewed(idx + 1);
+        },
         children: [
           _OnboardingStepOne(
             mascotBuilder: widget.mascotBuilder,
@@ -169,8 +209,18 @@ final class _OnboardingScreenState() extends State<OnboardingScreen> {
           _OnboardingStepThree(
             mascotBuilder: widget.mascotBuilder,
             consentAccepted: _fz152ConsentAccepted,
-            onConsentChanged: (val) =>
-                setState(() => _fz152ConsentAccepted = val),
+            onConsentChanged: (val) {
+              final wasAccepted = _fz152ConsentAccepted;
+              setState(() => _fz152ConsentAccepted = val);
+              if (_analytics case final analytics?) {
+                unawaited(analytics.setConsentActive(val));
+                if (val && !wasAccepted) {
+                  analytics.trackConsent152FzAccepted(
+                    gpsEnabled: _gpsTrackingConsent,
+                  );
+                }
+              }
+            },
             onReadPolicy: () => unawaited(Fz152PolicySheet.show(context)),
             onSelectProvider: _signInWithProvider,
           ),

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:dio_cache_interceptor/dio_cache_interceptor.dart';
+import 'package:ecotrack_mobile/core/analytics/analytics_service.dart';
 import 'package:ecotrack_mobile/core/cache/tile_cache_store_provider.dart';
 import 'package:ecotrack_mobile/core/database/outbox_dispatcher.dart';
 import 'package:ecotrack_mobile/core/database/sqlite_database.dart';
@@ -25,6 +26,7 @@ final class MapRepositoryImpl(
   final StepSensorBridge _steps,
   final GpsForegroundService _gps, [
   final SqliteTileCacheStore? _overrideTileCacheStore,
+  final AnalyticsService? analyticsService,
 ]) implements MapActivityRepository, TileCacheStoreProvider {
   static const int _maxCachedWastePoints = 10000;
   static const int _wastePointsTtlMs = 24 * 60 * 60 * 1000;
@@ -126,6 +128,11 @@ final class MapRepositoryImpl(
           userId: profileMeta.userId,
           tzOffsetMinutes: tzOffsetMin,
           syncStatus: 'synced',
+        );
+        analyticsService?.trackStepsSynced(
+          validatedSteps: value.validatedSteps,
+          co2SavedGrams: value.totalCo2SavedGrams,
+          offlineReplay: false,
         );
         _emitSummary(value);
         return Ok(value);

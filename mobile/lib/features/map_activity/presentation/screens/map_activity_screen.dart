@@ -784,10 +784,26 @@ final class const _MapViewportStack({
             left: 16,
             right: 16,
             bottom: 108,
-            child: _RoutesBottomOverlayCard(
-              routeView: ready.routeView,
-              selectedSegment: selectedSegment,
-              onOpenTransportSheet: onOpenTransportSheet,
+            child: Column(
+              mainAxisSize: .min,
+              crossAxisAlignment: .stretch,
+              children: [
+                if (ready.showGroupBRouteFeedback) ...[
+                  _GroupBRouteImpactCard(
+                    savedCo2Grams: ready.lastAnnotatedCo2Grams ?? 0,
+                    onGoHome: () => context.go('/home'),
+                    onDismiss: () => context.read<MapActivityBloc>().add(
+                      const MapGroupBFeedbackDismissed(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                _RoutesBottomOverlayCard(
+                  routeView: ready.routeView,
+                  selectedSegment: selectedSegment,
+                  onOpenTransportSheet: onOpenTransportSheet,
+                ),
+              ],
             ),
           )
         else ...[
@@ -1779,6 +1795,83 @@ final class const _EmptyWastePointsPill({
       ),
     ),
   );
+}
+
+final class const _GroupBRouteImpactCard({
+  required final int savedCo2Grams,
+  required final VoidCallback onGoHome,
+  required final VoidCallback onDismiss,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final stage = EcoStageTheme.stageOf(context);
+    return Container(
+      key: const ValueKey('map_group_b_impact_card'),
+      padding: const .fromLTRB(14, 12, 12, 12),
+      decoration: BoxDecoration(
+        color: EcoColors.surfacePrimary,
+        borderRadius: const .all(.circular(18)),
+        border: Border.all(color: stage.primary.withValues(alpha: 0.45)),
+        boxShadow: [
+          BoxShadow(
+            color: stage.primary.withValues(alpha: 0.1),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(color: stage.softTint, shape: .circle),
+            child: Icon(PhosphorIconsFill.leaf, size: 20, color: stage.primary),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: .start,
+              mainAxisSize: .min,
+              children: [
+                Text(
+                  'Сэкономлено ${EcoFormatters.formatCo2Grams(savedCo2Grams)}',
+                  style: EcoTypography.bodyStrong.copyWith(
+                    color: EcoColors.inkPrimary,
+                  ),
+                ),
+                Text(
+                  'Лисёнок засчитал ваш маршрут',
+                  style: EcoTypography.caption.copyWith(
+                    color: EcoColors.inkSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: onGoHome,
+            child: Text(
+              'К зверьку',
+              style: EcoTypography.caption.copyWith(
+                color: stage.primary,
+                fontWeight: .w600,
+              ),
+            ),
+          ),
+          IconButton(
+            onPressed: onDismiss,
+            tooltip: 'Скрыть',
+            icon: const Icon(
+              PhosphorIconsRegular.x,
+              size: 16,
+              color: EcoColors.inkSecondary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 final class const _TransportAllocationBottomSheet({

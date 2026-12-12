@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:ecotrack_mobile/core/analytics/analytics_service.dart';
 import 'package:ecotrack_mobile/core/error/app_error.dart';
 import 'package:ecotrack_mobile/core/error/result.dart';
+import 'package:ecotrack_mobile/core/theme/eco_colors.dart';
 import 'package:ecotrack_mobile/features/home_mascot/domain/home_models.dart';
 import 'package:ecotrack_mobile/features/map_activity/domain/map_models.dart';
 import 'package:ecotrack_mobile/features/profile_social/domain/profile_models.dart';
@@ -16,10 +18,19 @@ final class const HomeReady({
   required final UserProfile profile,
   required final DailyActivitySummary todaySummary,
   required final MascotVisualState mascot,
+  final AbExperimentGroup? abGroup,
+  final bool hasRecentImpactTrigger = false,
   final bool isPointerSquinting = false,
   final bool isRefreshing = false,
   final AppError? bannerError,
 }) extends HomeState {
+  bool get showGroupBImpactCard =>
+      abGroup == .b &&
+      (hasRecentImpactTrigger ||
+          todaySummary.allocatedCo2SavedGrams > 0 ||
+          todaySummary.totalCo2SavedGrams > 0 ||
+          todaySummary.validatedSteps > 0);
+
   MascotVisualSnapshot get mascotSnapshot =>
       MascotVisualSnapshot.fromProfileAndSummary(
         profile: profile,
@@ -36,6 +47,8 @@ final class const HomeReady({
     UserProfile? profile,
     DailyActivitySummary? todaySummary,
     MascotVisualState? mascot,
+    AbExperimentGroup? abGroup,
+    bool? hasRecentImpactTrigger,
     bool? isPointerSquinting,
     bool? isRefreshing,
     AppError? bannerError,
@@ -44,6 +57,9 @@ final class const HomeReady({
     profile: profile ?? this.profile,
     todaySummary: todaySummary ?? this.todaySummary,
     mascot: mascot ?? this.mascot,
+    abGroup: abGroup ?? this.abGroup,
+    hasRecentImpactTrigger:
+        hasRecentImpactTrigger ?? this.hasRecentImpactTrigger,
     isPointerSquinting: isPointerSquinting ?? this.isPointerSquinting,
     isRefreshing: isRefreshing ?? this.isRefreshing,
     bannerError: clearBannerError ? null : (bannerError ?? this.bannerError),
@@ -52,11 +68,14 @@ final class const HomeReady({
 
 final class HomeCubit(
   final ProfileRepository _profileRepo,
-  final MapActivityRepository _mapRepo,
-) extends Cubit<HomeState> {
+  final MapActivityRepository _mapRepo, [
+  AnalyticsService? analytics,
+]) extends Cubit<HomeState> {
   this : super(const HomeLoading()) {
     _subscribeStreams();
   }
+
+  final AnalyticsService _analytics = analytics ?? NoopAnalyticsService();
 
   StreamSubscription<UserProfile>? _profileSub;
   StreamSubscription<DailyActivitySummary>? _summarySub;
@@ -86,7 +105,14 @@ final class HomeCubit(
         summary: ready.todaySummary,
         isSquinting: ready.isPointerSquinting,
       );
-      emit(ready.copyWith(profile: profile, mascot: mascot));
+      emit(
+        ready.copyWith(
+          profile: profile,
+          mascot: mascot,
+          abGroup: _analytics.currentAssignment?.abGroup ?? ready.abGroup,
+          hasRecentImpactTrigger: _analytics.hasRecentImpactTrigger,
+        ),
+      );
     }
   }
 
@@ -106,8 +132,43 @@ final class HomeCubit(
           profile: updatedProfile,
           todaySummary: summary,
           mascot: mascot,
+          abGroup: _analytics.currentAssignment?.abGroup ?? ready.abGroup,
+          hasRecentImpactTrigger: _analytics.hasRecentImpactTrigger,
         ),
       );
+    }
+  }
+
+  Future<void> onScreenEntered() async {
+    if (state is HomeLoading) {
+      await loadHome();
+      return;
+    }
+    await refreshExperimentGroup();
+  }
+
+  Future<void> refreshExperimentGroup() async {
+    final res = await _profileRepo.getExperimentAssignment();
+    if (isClosed) return;
+    if (state case final HomeReady ready) {
+      final resolvedGroup = switch (res) {
+        Ok(:final value) => value.abGroup,
+        Err() => _analytics.currentAssignment?.abGroup ?? ready.abGroup,
+      };
+      emit(
+        ready.copyWith(
+          abGroup: resolvedGroup,
+          hasRecentImpactTrigger: _analytics.hasRecentImpactTrigger,
+        ),
+      );
+      if (ready.profile.id.isNotEmpty) {
+        _analytics.trackHomeViewed(
+          mascotStage: EcoStage.fromLifetimeCo2Grams(
+            ready.profile.lifetimeCo2SavedGrams,
+          ).index,
+          hasActiveStreak: ready.profile.currentStreakDays > 0,
+        );
+      }
     }
   }
 
@@ -123,9 +184,20 @@ final class HomeCubit(
 
     final profileFuture = _profileRepo.getProfile();
     final summaryFuture = _mapRepo.getTodaySummary();
+    final experimentFuture = _profileRepo.getExperimentAssignment();
     final profileRes = await profileFuture;
     final summaryRes = await summaryFuture;
+    final experimentRes = await experimentFuture;
     if (isClosed) return;
+
+    final resolvedAbGroup = switch (experimentRes) {
+      Ok(:final value) => value.abGroup,
+      Err() => switch (state) {
+        HomeReady(:final abGroup) =>
+          _analytics.currentAssignment?.abGroup ?? abGroup,
+        HomeLoading() => _analytics.currentAssignment?.abGroup,
+      },
+    };
 
     final profile = switch (profileRes) {
       Ok(:final value) => value,
@@ -151,6 +223,8 @@ final class HomeCubit(
             summary: fallbackSummary,
             isSquinting: false,
           ),
+          abGroup: resolvedAbGroup,
+          hasRecentImpactTrigger: _analytics.hasRecentImpactTrigger,
           bannerError: err,
         ),
       );
@@ -169,18 +243,29 @@ final class HomeCubit(
       Err(:final error) => error,
       Ok() => summaryRes.errorOrNull,
     };
+    final visualMascot = _buildVisualState(
+      profile: profile,
+      summary: summary,
+      isSquinting: false,
+    );
     emit(
       HomeReady(
         profile: profile,
         todaySummary: summary,
-        mascot: _buildVisualState(
-          profile: profile,
-          summary: summary,
-          isSquinting: false,
-        ),
+        mascot: visualMascot,
+        abGroup: resolvedAbGroup,
+        hasRecentImpactTrigger: _analytics.hasRecentImpactTrigger,
         bannerError: bannerError,
       ),
     );
+    if (profile.id.isNotEmpty) {
+      _analytics.trackHomeViewed(
+        mascotStage: EcoStage.fromLifetimeCo2Grams(
+          profile.lifetimeCo2SavedGrams,
+        ).index,
+        hasActiveStreak: profile.currentStreakDays > 0,
+      );
+    }
   }
 
   Future<void> refreshSensors() async {
@@ -200,30 +285,51 @@ final class HomeCubit(
     );
     if (isClosed) return;
 
-    final latestProfileRes = await _profileRepo.getProfile(forceRefresh: true);
+    final profileFuture = _profileRepo.getProfile(forceRefresh: true);
+    final experimentFuture = _profileRepo.getExperimentAssignment();
+    final latestProfileRes = await profileFuture;
+    final experimentRes = await experimentFuture;
     if (isClosed) return;
 
     if (state case final HomeReady ready) {
       final nextProfile = latestProfileRes.valueOrNull ?? ready.profile;
+      final resolvedGroup = switch (experimentRes) {
+        Ok(:final value) => value.abGroup,
+        Err() => _analytics.currentAssignment?.abGroup ?? ready.abGroup,
+      };
       switch (syncRes) {
         case Ok(:final value):
+          _analytics.markStepsSyncedTrigger();
+          final visualMascot = _buildVisualState(
+            profile: nextProfile,
+            summary: value,
+            isSquinting: ready.isPointerSquinting,
+          );
           emit(
             ready.copyWith(
               profile: nextProfile,
               todaySummary: value,
-              mascot: _buildVisualState(
-                profile: nextProfile,
-                summary: value,
-                isSquinting: ready.isPointerSquinting,
-              ),
+              mascot: visualMascot,
+              abGroup: resolvedGroup,
+              hasRecentImpactTrigger: _analytics.hasRecentImpactTrigger,
               isRefreshing: false,
               clearBannerError: true,
             ),
           );
+          if (nextProfile.id.isNotEmpty) {
+            _analytics.trackHomeViewed(
+              mascotStage: EcoStage.fromLifetimeCo2Grams(
+                nextProfile.lifetimeCo2SavedGrams,
+              ).index,
+              hasActiveStreak: nextProfile.currentStreakDays > 0,
+            );
+          }
         case Err(:final error):
           emit(
             ready.copyWith(
               profile: nextProfile,
+              abGroup: resolvedGroup,
+              hasRecentImpactTrigger: _analytics.hasRecentImpactTrigger,
               isRefreshing: false,
               bannerError: error,
             ),

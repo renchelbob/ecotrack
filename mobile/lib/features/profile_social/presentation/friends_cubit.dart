@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ecotrack_mobile/core/analytics/analytics_service.dart';
 import 'package:ecotrack_mobile/core/error/app_error.dart';
 import 'package:ecotrack_mobile/core/error/result.dart';
 import 'package:ecotrack_mobile/features/profile_social/domain/profile_models.dart';
@@ -46,9 +47,13 @@ final class const FriendsLoaded({
 
 final class const FriendsFailure(final AppError error) extends FriendsState;
 
-final class FriendsCubit(final FriendsRepository _friendsRepo)
-    extends Cubit<FriendsState> {
+final class FriendsCubit(
+  final FriendsRepository _friendsRepo, [
+  AnalyticsService? analytics,
+]) extends Cubit<FriendsState> {
   this : super(const FriendsLoading());
+
+  final AnalyticsService _analytics = analytics ?? NoopAnalyticsService();
 
   Future<void> load() async {
     if (state is! FriendsLoaded) {
@@ -314,6 +319,7 @@ final class FriendsCubit(final FriendsRepository _friendsRepo)
     final updatedNudging = {...latest.nudgingUserIds}..remove(userId);
     switch (result) {
       case Ok():
+        _analytics.trackFriendNudgeSent();
         emit(
           latest.copyWith(
             overview: FriendsOverviewResponse(

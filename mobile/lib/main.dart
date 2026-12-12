@@ -20,6 +20,7 @@ Future<void> main() async {
 
   await ErrorCatalogRegistry.instance.loadFromAsset();
   final dependencies = await AppDependencies.create();
+  unawaited(dependencies.analyticsService.initialize());
   unawaited(dependencies.pushProvider.initialize());
 
   runApp(EcoTrackApp(dependencies: dependencies));
