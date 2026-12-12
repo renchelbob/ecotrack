@@ -376,12 +376,34 @@ def _render_challenges_table(challenges: list[dict[str, Any]]) -> str:
     )
 
 
+def _render_experiment(counts: dict[str, int], csrf_token: str) -> str:
+    return f"""<section id="experiment">
+    <h2>A/B-тест EC-31</h2>
+    <div class="stats">
+      <div class="stat"><b>{counts["A"]}</b><span>Группа A</span></div>
+      <div class="stat"><b>{counts["B"]}</b><span>Группа B</span></div>
+    </div>
+    <form class="grid" method="post" action="/admin/experiment/group">
+      <input type="hidden" name="csrf_token" value="{_esc(csrf_token)}">
+      <label class="field">Анонимный ID пользователя
+        <input name="anon_user_id" required maxlength="36" placeholder="UUID">
+      </label>
+      <label class="field">Группа
+        <select name="ab_group"><option value="A">A</option><option value="B">B</option></select>
+      </label>
+      <div class="actions"><button class="primary" type="submit">Назначить группу</button></div>
+    </form>
+  </section>"""
+
+
 def render_admin_page(
     *,
     partners: list[dict[str, Any]],
     items: list[dict[str, Any]],
     media: list[MediaSummary],
     challenges: list[dict[str, Any]],
+    experiment_counts: dict[str, int],
+    experiment_csrf_token: str,
     edit_item: dict[str, Any] | None = None,
     edit_partner: dict[str, Any] | None = None,
     edit_challenge: dict[str, Any] | None = None,
@@ -409,6 +431,7 @@ def render_admin_page(
       <a href="#partners">Партнёры ({len(partners)})</a>
       <a href="#challenges">События ({len(challenges)})</a>
       <a href="#media">Медиа ({len(media)})</a>
+      <a href="#experiment">A/B-тест</a>
     </nav>
   </header>
   {flash}
@@ -419,6 +442,7 @@ def render_admin_page(
     <div class="stat"><b>{len(challenges)}</b><span>Совместных событий</span></div>
     <div class="stat"><b>{len(media)}</b><span>Логотипов ({media_kb:.1f} КБ в Neon)</span></div>
   </div>
+  {_render_experiment(experiment_counts, experiment_csrf_token)}
   <section id="items">
     <h2>Товары и купоны</h2>
     {_render_item_form(partners, edit_item)}
