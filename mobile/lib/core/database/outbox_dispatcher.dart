@@ -109,6 +109,8 @@ final class OutboxDispatcher({
   final void Function(AppError error)? onPermanentError,
   final void Function(AppError error)? onGateError,
   final void Function()? onForceLogout,
+  final void Function(int validatedSteps, int co2SavedGrams)?
+  onDailyStepsReplayed,
 }) with WidgetsBindingObserver {
   static const String tableName = 'offline_mutation_outbox';
   static const String statusPending = 'pending';
@@ -1114,12 +1116,20 @@ final class OutboxDispatcher({
         _extractDateFromMap(responseMap);
 
     if (_isDailyStepsOp(item)) {
+      final resolvedSummary = summaryMap ?? responseMap;
       await _reconcileStepsSuccess(
         txn: txn,
         activityDate: activityDate,
-        summarySource: summaryMap ?? responseMap,
+        summarySource: resolvedSummary,
         nowMs: nowMs,
       );
+      if (resolvedSummary != null) {
+        final steps = (resolvedSummary['validated_steps'] as num?)?.toInt();
+        final co2 = (resolvedSummary['total_co2_saved_grams'] as num?)?.toInt();
+        if (steps != null && co2 != null) {
+          onDailyStepsReplayed?.call(steps, co2);
+        }
+      }
     } else if (_isGpsBatchOp(item)) {
       await _updateGpsPointsSyncStatus(
         txn: txn,

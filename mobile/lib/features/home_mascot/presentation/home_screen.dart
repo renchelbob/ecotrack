@@ -8,6 +8,7 @@ import 'package:ecotrack_mobile/core/widgets/eco_shimmer.dart';
 import 'package:ecotrack_mobile/features/home_mascot/domain/home_models.dart';
 import 'package:ecotrack_mobile/features/home_mascot/presentation/home_cubit.dart';
 import 'package:ecotrack_mobile/features/home_mascot/presentation/widgets/fox_mascot_widget.dart';
+import 'package:ecotrack_mobile/features/map_activity/domain/map_models.dart';
 import 'package:ecotrack_mobile/features/profile_social/domain/profile_models.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -26,10 +27,7 @@ final class _HomeScreenState() extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    final cubit = context.read<HomeCubit>();
-    if (cubit.state is HomeLoading) {
-      cubit.loadHome();
-    }
+    context.read<HomeCubit>().onScreenEntered();
   }
 
   void _openLedger(BuildContext context, UserProfile profile) {
@@ -129,6 +127,14 @@ final class const _HomeReadyBody({
             child: Column(
               crossAxisAlignment: .stretch,
               children: [
+                if (ready.showGroupBImpactCard) ...[
+                  _GroupBInstantImpactCard(
+                    profile: ready.profile,
+                    summary: ready.todaySummary,
+                    snapshot: snapshot,
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 if (metrics.isEmptyDay) ...[
                   _EmptyDayPromptCard(
                     isRefreshing: ready.isRefreshing,
@@ -974,6 +980,161 @@ final class const _BottomArchBackdropPainter({
   bool shouldRepaint(covariant _BottomArchBackdropPainter oldDelegate) =>
       oldDelegate.fillColor != fillColor ||
       oldDelegate.borderColor != borderColor;
+}
+
+final class const _GroupBInstantImpactCard({
+  required final UserProfile profile,
+  required final DailyActivitySummary summary,
+  required final MascotVisualSnapshot snapshot,
+}) extends StatelessWidget {
+  static const List<int> _bonusMilestones = <int>[100, 250, 500, 1000, 2000];
+
+  int _nextBonusTarget(int currentPoints) {
+    for (final tier in _bonusMilestones) {
+      if (currentPoints < tier) {
+        return tier;
+      }
+    }
+    return ((currentPoints ~/ 500) + 1) * 500;
+  }
+
+  String _mascotReactionText(
+    MascotMoodState mood,
+    int savedCo2Grams,
+  ) => switch (mood) {
+    .happy || .thriving =>
+      'Лисёнок в восторге! Уже сберегли ${EcoFormatters.formatCo2Grams(savedCo2Grams)} за день',
+    .sleepy || .squinting => 'Лисёнок ждёт прогулки или отметки транспорта',
+    .neutral =>
+      'Отличный темп! Сэкономлено ${EcoFormatters.formatCo2Grams(savedCo2Grams)}',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final stage = EcoStageTheme.stageOf(context);
+    final totalCo2Grams = summary.totalCo2SavedGrams;
+    final nextBonus = _nextBonusTarget(profile.pointsBalance);
+    final remainingPoints = (nextBonus - profile.pointsBalance).clamp(
+      0,
+      nextBonus,
+    );
+    final bonusProgress = (profile.pointsBalance / nextBonus).clamp(0.0, 1.0);
+    final router = GoRouter.maybeOf(context);
+
+    return Container(
+      key: const ValueKey('group_b_instant_impact_card'),
+      padding: const .all(16),
+      decoration: BoxDecoration(
+        color: EcoColors.surfacePrimary,
+        borderRadius: const .all(.circular(20)),
+        border: Border.all(color: stage.primary.withValues(alpha: 0.45)),
+        boxShadow: [
+          BoxShadow(
+            color: stage.primary.withValues(alpha: 0.08),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: .stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const .symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: stage.softTint,
+                  borderRadius: const .all(.circular(999)),
+                ),
+                child: Text(
+                  'Мгновенный эко-вклад',
+                  style: EcoTypography.caption.copyWith(
+                    color: stage.primary,
+                    fontWeight: .w600,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              Text(
+                EcoFormatters.formatCo2Grams(totalCo2Grams),
+                style: EcoTypography.sectionTitle.copyWith(
+                  color: stage.primary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: .start,
+            children: [
+              FoxMascotWidget(
+                mood: snapshot.mood,
+                size: const Size(44, 44),
+                equippedAccessoryCode: snapshot.equippedAccessoryCode,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  _mascotReactionText(snapshot.mood, totalCo2Grams),
+                  style: EcoTypography.body.copyWith(
+                    color: EcoColors.inkPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: .spaceBetween,
+            children: [
+              Text(
+                remainingPoints == 0
+                    ? 'Бонус доступен в магазине!'
+                    : 'До ближайшего бонуса: ${EcoFormatters.formatInt(remainingPoints)} Б',
+                style: EcoTypography.caption.copyWith(
+                  color: EcoColors.inkSecondary,
+                ),
+              ),
+              Text(
+                '${EcoFormatters.formatInt(profile.pointsBalance)} / ${EcoFormatters.formatInt(nextBonus)}',
+                style: EcoTypography.caption.copyWith(
+                  color: stage.primary,
+                  fontWeight: .w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: const .all(.circular(999)),
+            child: LinearProgressIndicator(
+              minHeight: 8,
+              value: bonusProgress,
+              backgroundColor: stage.softTint,
+              valueColor: AlwaysStoppedAnimation<Color>(stage.primary),
+            ),
+          ),
+          if (router != null) ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: .centerRight,
+              child: TextButton(
+                onPressed: () => router.go('/shop'),
+                child: Text(
+                  'Открыть магазин',
+                  style: EcoTypography.caption.copyWith(
+                    color: stage.primary,
+                    fontWeight: .w600,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 final class const _PointsSummarySheet({required final UserProfile profile})

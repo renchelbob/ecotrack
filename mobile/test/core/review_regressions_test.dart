@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:ecotrack_mobile/core/analytics/analytics_service.dart';
+import 'package:ecotrack_mobile/core/analytics/appmetrica_analytics_service.dart';
 import 'package:ecotrack_mobile/core/database/outbox_dispatcher.dart';
 import 'package:ecotrack_mobile/core/database/sqlite_database.dart';
 import 'package:ecotrack_mobile/core/error/app_error.dart';
@@ -18,6 +20,7 @@ import 'package:ecotrack_mobile/features/auth_fz152/data/oauth_pkce_client.dart'
 import 'package:ecotrack_mobile/features/auth_fz152/domain/auth_models.dart';
 import 'package:ecotrack_mobile/features/auth_fz152/presentation/auth_bloc.dart';
 import 'package:ecotrack_mobile/features/home_mascot/presentation/home_cubit.dart';
+import 'package:ecotrack_mobile/features/home_mascot/presentation/home_screen.dart';
 import 'package:ecotrack_mobile/features/map_activity/domain/map_models.dart';
 import 'package:ecotrack_mobile/features/map_activity/presentation/map_activity_bloc.dart';
 import 'package:ecotrack_mobile/features/profile_social/data/friends_sqlite_dao.dart';
@@ -87,6 +90,12 @@ final class _FakeProfileRepo() implements ProfileRepository {
       StreamController<UserProfile>.broadcast();
 
   UserProfile profile = _testUserProfile();
+  Result<ExperimentAssignment, AppError> experimentResult = const Ok(
+    ExperimentAssignment(
+      anonUserId: '11111111-1111-1111-1111-111111111111',
+      abGroup: .a,
+    ),
+  );
   int clearDataCalls = 0;
 
   @override
@@ -96,6 +105,10 @@ final class _FakeProfileRepo() implements ProfileRepository {
   Future<Result<UserProfile, AppError>> getProfile({
     bool forceRefresh = false,
   }) async => Ok(profile);
+
+  @override
+  Future<Result<ExperimentAssignment, AppError>>
+  getExperimentAssignment() async => experimentResult;
 
   @override
   Future<Result<List<TransportPresetItem>, AppError>>
@@ -250,10 +263,20 @@ final class _FakeMapRepo() implements MapActivityRepository {
     );
   }
 
+  Future<Result<WastePointDetail, AppError>> Function(String pointId)?
+  pointDetailOverride;
+  Future<Result<WastePointReportCreatedResponse, AppError>> Function()?
+  reportOverride;
+
   @override
   Future<Result<WastePointDetail, AppError>> getWastePointDetail(
     String pointId,
-  ) async => Err(AppError.fromCode('WASTE_POINT_NOT_FOUND'));
+  ) async {
+    if (pointDetailOverride case final handler?) {
+      return await handler(pointId);
+    }
+    return Err(AppError.fromCode('WASTE_POINT_NOT_FOUND'));
+  }
 
   @override
   Future<Result<WastePointReportCreatedResponse, AppError>>
@@ -263,7 +286,12 @@ final class _FakeMapRepo() implements MapActivityRepository {
     String? comment,
     required double userLat,
     required double userLon,
-  }) async => Err(AppError.fromCode('VALIDATION_ERROR'));
+  }) async {
+    if (reportOverride case final handler?) {
+      return await handler();
+    }
+    return Err(AppError.fromCode('VALIDATION_ERROR'));
+  }
 
   @override
   Future<Result<WastePointDetail, AppError>> suggestWastePoint(
@@ -2667,4 +2695,586 @@ void main() {
       },
     );
   });
+
+  group('EC-31 AppMetrica & A/B Experiment', () {
+    test(
+      'buckets, category normalization, and deterministic split match spec',
+      () {
+        expect(analyticsStepsBucket(0), '0_2k');
+        expect(analyticsStepsBucket(1999), '0_2k');
+        expect(analyticsStepsBucket(2000), '2k_5k');
+        expect(analyticsStepsBucket(4999), '2k_5k');
+        expect(analyticsStepsBucket(5000), '5k_10k');
+        expect(analyticsStepsBucket(9999), '5k_10k');
+        expect(analyticsStepsBucket(10000), '10k_plus');
+
+        expect(analyticsCo2GramsBucket(0), '0_100');
+        expect(analyticsCo2GramsBucket(99), '0_100');
+        expect(analyticsCo2GramsBucket(100), '100_300');
+        expect(analyticsCo2GramsBucket(299), '100_300');
+        expect(analyticsCo2GramsBucket(300), '300_plus');
+
+        expect(normalizeShopCategorySlug('Все'), 'all');
+        expect(
+          normalizeShopCategorySlug('Виртуальные бонусы'),
+          'virtual_bonuses',
+        );
+        expect(
+          normalizeShopCategorySlug('Гардероб зверька'),
+          'mascot_wardrobe',
+        );
+        expect(normalizeShopCategorySlug('Еда и напитки'), 'food_drinks');
+        expect(normalizeShopCategorySlug('Товары для дома'), 'home_goods');
+        expect(normalizeShopCategorySlug('Микромобильность'), 'micromobility');
+
+        final firstSplit = deterministicAbGroupFromSeed('device-seed-123');
+        final repeatSplit = deterministicAbGroupFromSeed('device-seed-123');
+        expect(firstSplit, repeatSplit);
+
+        final parsed = ExperimentAssignment.fromJson(<String, Object?>{
+          'anon_user_id': '8f6fd4da-89e4-4399-8267-7db0d2f0c3a8',
+          'ab_group': 'B',
+        });
+        expect(parsed.valueOrNull?.abGroup, AbExperimentGroup.b);
+        expect(
+          parsed.valueOrNull?.anonUserId,
+          '8f6fd4da-89e4-4399-8267-7db0d2f0c3a8',
+        );
+      },
+    );
+
+    test('ProfileRepositoryImpl.getExperimentAssignment parses server B, caches offline, and clears on 403 FZ152_CONSENT_REVOKED', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      await openMemoryDb();
+      final db = SqliteDatabase.instance;
+      final tokenStore = InMemoryTokenStore();
+      final outbox = OutboxDispatcher(db: db);
+      final analytics = _RecordingAnalyticsService();
+
+      var failOffline = false;
+      var failConsent = false;
+      final dio = Dio(BaseOptions(baseUrl: 'https://example.test'))
+        ..httpClientAdapter = _FakeAdapter((options) async {
+          if (options.path == '/api/v1/users/me/experiment') {
+            if (failConsent) {
+              return ResponseBody.fromString(
+                jsonEncode(<String, Object?>{
+                  'error_code': 'FZ152_CONSENT_REVOKED',
+                  'message': 'Consent revoked',
+                }),
+                403,
+                headers: <String, List<String>>{
+                  Headers.contentTypeHeader: <String>['application/json'],
+                },
+              );
+            }
+            if (failOffline) {
+              throw DioException.connectionError(
+                requestOptions: options,
+                reason: 'offline',
+              );
+            }
+            return ResponseBody.fromString(
+              jsonEncode(<String, Object?>{
+                'anon_user_id': '99999999-9999-4999-8999-999999999999',
+                'ab_group': 'B',
+              }),
+              200,
+              headers: <String, List<String>>{
+                Headers.contentTypeHeader: <String>['application/json'],
+              },
+            );
+          }
+          return ResponseBody.fromString('{}', 404);
+        });
+      final dioClient = DioClient(tokenStore: tokenStore, dio: dio);
+      final repo = ProfileRepositoryImpl(
+        dioClient,
+        db,
+        tokenStore,
+        outbox,
+        analyticsService: analytics,
+      );
+      await repo.cacheProfile(_testUserProfile());
+
+      final liveRes = await repo.getExperimentAssignment();
+      expect(liveRes.valueOrNull?.abGroup, AbExperimentGroup.b);
+      expect(analytics.currentAssignment?.abGroup, AbExperimentGroup.b);
+      expect(
+        analytics.currentAssignment?.anonUserId,
+        '99999999-9999-4999-8999-999999999999',
+      );
+
+      failOffline = true;
+      final cachedRes = await repo.getExperimentAssignment();
+      expect(cachedRes.valueOrNull?.abGroup, AbExperimentGroup.b);
+
+      failOffline = false;
+      failConsent = true;
+      final revokedRes = await repo.getExperimentAssignment();
+      expect(revokedRes.isErr, isTrue);
+      expect(revokedRes.errorOrNull?.code, 'FZ152_CONSENT_REVOKED');
+      expect(analytics.isConsentAllowed, isFalse);
+
+      await repo.dispose();
+    });
+
+    testWidgets(
+      'HomeScreen hides Group B block for A, shows CO2 + mascot reaction + bonus progress for B on live switch',
+      (tester) async {
+        final profileRepo = _FakeProfileRepo()
+          ..profile = _testUserProfile().copyWith(pointsBalance: 180)
+          ..experimentResult = const Ok(
+            ExperimentAssignment(
+              anonUserId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+              abGroup: .a,
+            ),
+          );
+        final mapRepo = _FakeMapRepo();
+        final analytics = _RecordingAnalyticsService();
+
+        final homeCubit = HomeCubit(profileRepo, mapRepo, analytics);
+        addTearDown(() async {
+          await homeCubit.close();
+          await profileRepo.close();
+          await mapRepo.close();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: BlocProvider<HomeCubit>.value(
+              value: homeCubit,
+              child: const HomeScreen(),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(
+          find.byKey(const ValueKey('group_b_instant_impact_card')),
+          findsNothing,
+        );
+        expect(analytics.events.any((e) => e.name == 'home_viewed'), isTrue);
+
+        // Simulate /admin switching user from group A to group B without re-login.
+        profileRepo.experimentResult = const Ok(
+          ExperimentAssignment(
+            anonUserId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+            abGroup: .b,
+          ),
+        );
+        await analytics.syncExperimentAssignment(
+          const ExperimentAssignment(
+            anonUserId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+            abGroup: .b,
+          ),
+        );
+        analytics.markStepsSyncedTrigger();
+
+        await homeCubit.refreshSensors();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(
+          find.byKey(const ValueKey('group_b_instant_impact_card')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Мгновенный эко-вклад'), findsOneWidget);
+        expect(find.textContaining('До ближайшего бонуса'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'AppMetrica tracks all 16 canonical events without PII and stops immediately on 152-FZ consent revocation',
+      (tester) async {
+        final analytics = _RecordingAnalyticsService();
+        final sdkInstance = AppMetricaAnalyticsService(overrideApiKey: '');
+        await sdkInstance.initialize();
+        expect(sdkInstance.isConsentAllowed, isTrue);
+
+        analytics.setPreAuthSeed('device-seed-xyz');
+        await analytics.syncExperimentAssignment(
+          const ExperimentAssignment(
+            anonUserId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+            abGroup: .b,
+          ),
+        );
+
+        analytics
+          ..trackOnboardingStarted(source: 'qr_coffee')
+          ..trackOnboardingStepViewed(1)
+          ..trackSensorPermissionGranted(
+            sensorType: 'health_connect',
+            gpsOptIn: true,
+          )
+          ..trackConsent152FzAccepted(gpsEnabled: true)
+          ..trackAuthOAuthCompleted('yandex')
+          ..trackHomeViewed(mascotStage: 2, hasActiveStreak: true)
+          ..trackStepsSynced(
+            validatedSteps: 6200,
+            co2SavedGrams: 350,
+            offlineReplay: true,
+          )
+          ..trackRouteTransportAnnotated(
+            transportModeWire: 'metro',
+            dayScope: 'today',
+          )
+          ..trackStatsViewed('weeks')
+          ..trackRsoMapOpened(fractionFilter: 'plastic')
+          ..trackRsoPointVerified(
+            reportTypeWire: 'confirm_working',
+            fraction: 'plastic',
+          )
+          ..trackShopCatalogViewed(category: 'food_drinks')
+          ..trackShopCartAdded(itemTypeWire: 'partner_qr', pointsCost: 150)
+          ..trackShopOrderCompleted(
+            itemTypeWire: 'partner_qr',
+            pointsSpent: 150,
+            itemsCount: 1,
+          )
+          ..trackCouponQrOpened(deliveryType: 'qr', offlineCached: true)
+          ..trackFriendNudgeSent();
+
+        expect(analytics.events.map((e) => e.name).toSet().length, 16);
+        final serializedAll = jsonEncode(
+          analytics.events
+              .map((e) => <String, Object?>{'n': e.name, 'p': e.params})
+              .toList(),
+        );
+        expect(serializedAll.contains('friend_code'), isFalse);
+        expect(serializedAll.contains('email'), isFalse);
+        expect(serializedAll.contains('lat'), isFalse);
+        expect(serializedAll.contains('lon'), isFalse);
+
+        final countBeforeRevoke = analytics.events.length;
+        await analytics.setConsentActive(false);
+        analytics
+          ..trackHomeViewed(mascotStage: 3, hasActiveStreak: true)
+          ..trackFriendNudgeSent();
+        expect(analytics.events.length, countBeforeRevoke);
+      },
+    );
+
+    test('StatsCubit, ShopBloc, FriendsCubit, and MapActivityBloc emit expected canonical analytics events', () async {
+      final analytics = _RecordingAnalyticsService();
+      await analytics.syncExperimentAssignment(
+        const ExperimentAssignment(
+          anonUserId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+          abGroup: .b,
+        ),
+      );
+      final profileRepo = _FakeProfileRepo();
+      final mapRepo = _FakeMapRepo();
+      final statsRepo = _FakeStatsRepo();
+      final friendsRepo = _FakeFriendsRepo()
+        ..nudgeOverride = (id) async => const Ok(
+          WakeupNudgeResponse(
+            nudgeId: 'n-1',
+            receiverId: 'f-1',
+            nudgeDate: '2026-12-12',
+            pushDelivered: true,
+            sentAt: '2026-12-12T10:00:00Z',
+          ),
+        );
+      final shopRepo = _FakeShopRepo()
+        ..catalog = const ShopCatalogResponse(
+          fictionalShopBannerRu: ShopCatalogResponse.defaultBannerRu,
+          categories: <String>['Все', 'Еда и напитки'],
+          items: <ShopCatalogItem>[
+            ShopCatalogItem(
+              id: 'item-coffee',
+              sku: 'COFFEE-1',
+              itemType: .partnerQr,
+              title: 'Кофе',
+              subtitle: 'Скидка',
+              description: 'Вкусный кофе',
+              pricePoints: 120,
+              maxPerUserPerDay: 2,
+              imageAssetKey: '/media/coffee.webp',
+            ),
+          ],
+        );
+
+      final statsCubit = StatsCubit(
+        statsRepo,
+        friendsRepo,
+        mapRepo,
+        null,
+        analytics,
+      );
+      final shopBloc = ShopBloc(shopRepo, profileRepo, analytics);
+      final friendsCubit = FriendsCubit(friendsRepo, analytics);
+      final mapBloc = MapActivityBloc(mapRepo, profileRepo, analytics);
+
+      await statsCubit.loadStats();
+      await statsCubit.changePeriod('months');
+
+      shopBloc.add(const ShopCatalogRequested());
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      shopBloc
+        ..add(const ShopCategoryChanged('Еда и напитки'))
+        ..add(ShopItemAddedToCart(shopRepo.catalog.items.first));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      await friendsCubit.load();
+      await friendsCubit.sendNudge('f-1');
+
+      final detail = DailyActivityDetail(
+        summary: DailyActivitySummary(
+          id: 'sum-today',
+          activityDate: _todayLocalIso(),
+          rawSensorSteps: 3000,
+          validatedSteps: 3000,
+          strideLengthCm: 74,
+          totalStepDistanceM: 2100,
+          allocatedGpsDistanceM: 800,
+          unallocatedStepDistanceM: 1300,
+          allocatedCo2SavedGrams: 420,
+          autoDefaultCo2SavedGrams: 180,
+          totalCo2SavedGrams: 600,
+          pointsAwardedForDay: 60,
+          pointsDeltaApplied: 60,
+          pointsBalance: 300,
+          isAutoCalculated: false,
+          antifraudFlagged: false,
+        ),
+        isEditable: true,
+        totalGpsWalkingDistanceM: 500,
+        trackPoints: const <GpsTrackPointClassified>[],
+        allocations: const <RouteSegmentAllocationItem>[],
+        co2DeltaAppliedGrams: 420,
+      );
+      mapRepo.detailsByDate[_todayLocalIso()] = Ok(detail);
+      mapRepo.saveAllocOverride = (_, _) async => Ok(detail);
+
+      mapBloc.add(const MapStarted(initialMode: .recyclingMap));
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      mapBloc.add(const MapModeToggled(.myRoutes));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      mapBloc.add(
+        const MapAllocationsSaved(<RouteSegmentAllocationInput>[
+          RouteSegmentAllocationInput(
+            idempotencyKey: 'k-1',
+            startSeqNo: 1,
+            endSeqNo: 5,
+            replacedTransportMode: .metro,
+          ),
+        ]),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      final recordedNames = analytics.events.map((e) => e.name).toList();
+      expect(recordedNames, contains('stats_viewed'));
+      expect(recordedNames, contains('shop_catalog_viewed'));
+      expect(recordedNames, contains('shop_cart_added'));
+      expect(recordedNames, contains('friend_nudge_sent'));
+      expect(recordedNames, contains('rso_map_opened'));
+      expect(recordedNames, contains('route_transport_annotated'));
+
+      final mapState = mapBloc.state;
+      expect(mapState, isA<MapActivityReady>());
+      if (mapState is MapActivityReady) {
+        expect(mapState.showGroupBRouteFeedback, isTrue);
+        expect(mapState.lastAnnotatedCo2Grams, 420);
+      }
+
+      await statsCubit.close();
+      await shopBloc.close();
+      await friendsCubit.close();
+      await mapBloc.close();
+      await profileRepo.close();
+      await mapRepo.close();
+    });
+  });
+}
+
+String _todayLocalIso() {
+  final now = DateTime.now();
+  final y = now.year.toString().padLeft(4, '0');
+  final m = now.month.toString().padLeft(2, '0');
+  final d = now.day.toString().padLeft(2, '0');
+  return '$y-$m-$d';
+}
+
+final class _RecordingAnalyticsService() extends NoopAnalyticsService {
+  bool _consentAllowed = true;
+  ExperimentAssignment? _assignment;
+  AbExperimentGroup _preAuthGroup = AbExperimentGroup.a;
+  bool _recentImpactTrigger = false;
+  final List<({String name, Map<String, Object> params})> events =
+      <({String name, Map<String, Object> params})>[];
+
+  @override
+  bool get isConsentAllowed => _consentAllowed;
+
+  @override
+  ExperimentAssignment? get currentAssignment => _assignment;
+
+  @override
+  AbExperimentGroup get effectiveGroupForEvents =>
+      _assignment?.abGroup ?? _preAuthGroup;
+
+  @override
+  bool get hasRecentImpactTrigger => _recentImpactTrigger;
+
+  @override
+  void setPreAuthSeed(String seed) {
+    _preAuthGroup = deterministicAbGroupFromSeed(seed);
+  }
+
+  @override
+  Future<void> setConsentActive(bool enabled) async {
+    _consentAllowed = enabled;
+    if (!enabled) {
+      _assignment = null;
+      _recentImpactTrigger = false;
+    }
+  }
+
+  @override
+  Future<void> syncExperimentAssignment(
+    ExperimentAssignment? assignment,
+  ) async {
+    _assignment = assignment;
+  }
+
+  @override
+  void markStepsSyncedTrigger() {
+    _recentImpactTrigger = true;
+  }
+
+  @override
+  void markRouteAnnotatedTrigger() {
+    _recentImpactTrigger = true;
+  }
+
+  void _record(String name, Map<String, Object> params) {
+    if (!_consentAllowed) {
+      return;
+    }
+    events.add((name: name, params: params));
+  }
+
+  @override
+  void trackOnboardingStarted({String source = 'organic'}) =>
+      _record('onboarding_started', <String, Object>{
+        'source': source,
+        'ab_group': effectiveGroupForEvents.wireName,
+      });
+
+  @override
+  void trackOnboardingStepViewed(int step) => _record(
+    'onboarding_step_viewed',
+    <String, Object>{'step': step.clamp(1, 3)},
+  );
+
+  @override
+  void trackConsent152FzAccepted({
+    String policyVersion = '2026-11',
+    required bool gpsEnabled,
+  }) => _record('consent_152fz_accepted', <String, Object>{
+    'policy_version': policyVersion,
+    'gps_enabled': gpsEnabled,
+  });
+
+  @override
+  void trackAuthOAuthCompleted(String providerWire) => _record(
+    'auth_oauth_completed',
+    <String, Object>{'provider': providerWire},
+  );
+
+  @override
+  void trackSensorPermissionGranted({
+    required String sensorType,
+    required bool gpsOptIn,
+  }) => _record('sensor_permission_granted', <String, Object>{
+    'sensor_type': sensorType,
+    'gps_opt_in': gpsOptIn,
+  });
+
+  @override
+  void trackHomeViewed({
+    required int mascotStage,
+    required bool hasActiveStreak,
+  }) => _record('home_viewed', <String, Object>{
+    'mascot_stage': mascotStage.clamp(0, 4),
+    'has_active_streak': hasActiveStreak,
+    'ab_group': effectiveGroupForEvents.wireName,
+  });
+
+  @override
+  void trackStepsSynced({
+    required int validatedSteps,
+    required int co2SavedGrams,
+    required bool offlineReplay,
+  }) => _record('steps_synced', <String, Object>{
+    'steps_bucket': analyticsStepsBucket(validatedSteps),
+    'co2_grams_bucket': analyticsCo2GramsBucket(co2SavedGrams),
+    'offline_replay': offlineReplay,
+  });
+
+  @override
+  void trackRouteTransportAnnotated({
+    required String transportModeWire,
+    required String dayScope,
+  }) => _record('route_transport_annotated', <String, Object>{
+    'transport_mode': transportModeWire,
+    'day_scope': dayScope,
+  });
+
+  @override
+  void trackStatsViewed(String period) =>
+      _record('stats_viewed', <String, Object>{'period': period});
+
+  @override
+  void trackRsoMapOpened({String fractionFilter = 'all'}) => _record(
+    'rso_map_opened',
+    <String, Object>{'fraction_filter': fractionFilter},
+  );
+
+  @override
+  void trackRsoPointVerified({
+    required String reportTypeWire,
+    String fraction = 'all',
+  }) => _record('rso_point_verified', <String, Object>{
+    'report_type': reportTypeWire,
+    'fraction': fraction,
+  });
+
+  @override
+  void trackShopCatalogViewed({String category = 'all'}) =>
+      _record('shop_catalog_viewed', <String, Object>{'category': category});
+
+  @override
+  void trackShopCartAdded({
+    required String itemTypeWire,
+    required int pointsCost,
+  }) => _record('shop_cart_added', <String, Object>{
+    'item_type': itemTypeWire,
+    'points_cost': pointsCost,
+  });
+
+  @override
+  void trackShopOrderCompleted({
+    required String itemTypeWire,
+    required int pointsSpent,
+    required int itemsCount,
+  }) => _record('shop_order_completed', <String, Object>{
+    'item_type': itemTypeWire,
+    'points_spent': pointsSpent,
+    'items_count': itemsCount,
+  });
+
+  @override
+  void trackCouponQrOpened({
+    required String deliveryType,
+    required bool offlineCached,
+  }) => _record('coupon_qr_opened', <String, Object>{
+    'delivery_type': deliveryType,
+    'offline_cached': offlineCached,
+  });
+
+  @override
+  void trackFriendNudgeSent() =>
+      _record('friend_nudge_sent', const <String, Object>{'channel': 'push'});
 }

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:ecotrack_mobile/app.dart';
+import 'package:ecotrack_mobile/core/analytics/analytics_service.dart';
 import 'package:ecotrack_mobile/core/database/sqlite_database.dart';
 import 'package:ecotrack_mobile/core/di/app_dependencies.dart';
 import 'package:ecotrack_mobile/core/error/app_error.dart';
@@ -223,6 +224,15 @@ final class _StubProfileRepo() implements ProfileRepository {
   Future<Result<UserProfile, AppError>> getProfile({
     bool forceRefresh = false,
   }) async => Ok(activeProfile);
+
+  @override
+  Future<Result<ExperimentAssignment, AppError>>
+  getExperimentAssignment() async => const Ok(
+    ExperimentAssignment(
+      anonUserId: '11111111-1111-1111-1111-111111111111',
+      abGroup: .a,
+    ),
+  );
 
   @override
   Future<Result<UserProfile, AppError>> updateProfile(
