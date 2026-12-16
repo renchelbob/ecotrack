@@ -18,7 +18,7 @@ from app.main import app
 pytestmark = pytest.mark.skipif("TEST_DATABASE_URL" not in os.environ, reason="requires PostGIS")
 BACKEND = Path(__file__).resolve().parents[2]
 CONTRACT = BACKEND.parent / "contracts" / "schema.sql"
-HEAD = "0007_challenge_reward_points"
+HEAD = "0008_ab_assignments"
 BACKEND_STATE = "0004_backend_state"
 PRE_BACKEND_STATE = "0003_backfill_forest_progress"
 
@@ -141,6 +141,17 @@ async def _exercise_upgrade(setup: str, dsn: str, monkeypatch: pytest.MonkeyPatc
             )
             assert user is not None
             assert (user["display_name"], user["points_balance"]) == ("Migrated", 42)
+            assignment = await connection.fetchrow(
+                """
+                SELECT anon_user_id, ab_group, manual_group
+                FROM backend_internal.ab_assignments WHERE user_id = $1
+                """,
+                user["id"],
+            )
+            assert assignment is not None
+            assert assignment["anon_user_id"] != user["id"]
+            assert assignment["ab_group"] in ("A", "B")
+            assert assignment["manual_group"] is None
             assert (
                 await connection.fetchval(
                     "SELECT sum(points_delta) FROM point_ledger WHERE user_id = $1", user["id"]

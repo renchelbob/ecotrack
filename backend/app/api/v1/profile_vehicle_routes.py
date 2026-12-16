@@ -1,6 +1,6 @@
 from enum import Enum
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 
 from app.api.dependencies import (
     AppSettings,
@@ -24,6 +24,7 @@ from app.api.v1.auth_models import (
 from app.application.account_service import deletion_hash, deletion_secret, erase_account
 from app.application.social_service import lock_active_account
 from app.infrastructure.db.idempotency import replay_mutation
+from app.infrastructure.db.repositories import experiment_repo
 from app.infrastructure.db.repositories.user_repo import load_profile, lock_user
 
 router = APIRouter(prefix=f"{API_PREFIX}/users/me", responses=RATE_LIMIT_RESPONSE)
@@ -36,6 +37,17 @@ consent_tag: list[str | Enum] = ["Auth & 152-FZ"]
 )
 async def profile(principal: AuthUser, connection: Db) -> UserProfileResponse:
     return await load_profile(connection, principal.user_id)
+
+
+@router.get("/experiment", include_in_schema=False)
+async def get_experiment(
+    principal: AuthUser, connection: Db, response: Response
+) -> experiment_repo.ExperimentAssignment:
+    async with connection.transaction():
+        await lock_active_account(connection, principal.user_id, session_id=principal.session_id)
+        assignment = await experiment_repo.load_assignment(connection, principal.user_id)
+    response.headers["Cache-Control"] = "no-store"
+    return assignment
 
 
 @router.delete(
