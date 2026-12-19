@@ -1,0 +1,165 @@
+name: Build iOS Unsigned IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: "Optional API base URL override (falls back to secrets.API_BASE_URL, then Render staging)"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: build-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios-unsigned:
+    name: Build Unsigned iOS IPA
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter 3.50.1
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.50.1"
+          cache: true
+
+      - name: Verify Flutter and Xcode environment
+        run: |
+          flutter --version
+          xcodebuild -version
+
+      - name: Install Flutter dependencies
+        working-directory: mobile
+        run: flutter pub get --enforce-lockfile
+
+      - name: Prepare dart-define config and optional Google OAuth URL scheme
+        env:
+          INPUT_API_BASE_URL: ${{ inputs.api_base_url }}
+          SECRET_API_BASE_URL: ${{ secrets.API_BASE_URL }}
+          APPMETRICA_API_KEY: ${{ secrets.APPMETRICA_API_KEY }}
+          YANDEX_OAUTH_CLIENT_ID: ${{ secrets.YANDEX_OAUTH_CLIENT_ID }}
+          YANDEX_OAUTH_REDIRECT_URI: ${{ secrets.YANDEX_OAUTH_REDIRECT_URI }}
+          VK_OAUTH_CLIENT_ID: ${{ secrets.VK_OAUTH_CLIENT_ID }}
+          VK_OAUTH_REDIRECT_URI: ${{ secrets.VK_OAUTH_REDIRECT_URI }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_REDIRECT_URI: ${{ secrets.GOOGLE_OAUTH_REDIRECT_URI }}
+          CARTO_API_KEY: ${{ secrets.CARTO_API_KEY }}
+          MAP_TILE_URL_TEMPLATE: ${{ secrets.MAP_TILE_URL_TEMPLATE }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import plistlib
+          from pathlib import Path
+          from urllib.parse import urlparse
+
+          defines: dict[str, str] = {}
+
+          api_base_url = (
+              os.environ.get("INPUT_API_BASE_URL", "").strip()
+              or os.environ.get("SECRET_API_BASE_URL", "").strip()
+              or "https://ecotrack-api-0nri.onrender.com"
+          )
+          defines["API_BASE_URL"] = api_base_url
+
+          optional_keys = (
+              "APPMETRICA_API_KEY",
+              "YANDEX_OAUTH_CLIENT_ID",
+              "YANDEX_OAUTH_REDIRECT_URI",
+              "VK_OAUTH_CLIENT_ID",
+              "VK_OAUTH_REDIRECT_URI",
+              "GOOGLE_OAUTH_CLIENT_ID",
+              "GOOGLE_OAUTH_REDIRECT_URI",
+              "CARTO_API_KEY",
+              "MAP_TILE_URL_TEMPLATE",
+          )
+          for key in optional_keys:
+              value = os.environ.get(key, "").strip()
+              if value:
+                  defines[key] = value
+
+          out_path = Path(os.environ["RUNNER_TEMP"]) / "dart_defines.json"
+          out_path.write_text(json.dumps(defines, ensure_ascii=False), encoding="utf-8")
+          print("Configured dart-define keys:", ", ".join(sorted(defines.keys())))
+
+          google_redirect = defines.get("GOOGLE_OAUTH_REDIRECT_URI", "")
+          google_client_id = defines.get("GOOGLE_OAUTH_CLIENT_ID", "")
+          google_scheme = ""
+          if google_redirect and google_redirect != "ecotrack://auth/callback":
+              parsed = urlparse(google_redirect)
+              if parsed.scheme and parsed.scheme.lower() != "ecotrack":
+                  google_scheme = parsed.scheme
+          elif google_client_id.endswith(".apps.googleusercontent.com"):
+              prefix = google_client_id.removesuffix(".apps.googleusercontent.com")
+              google_scheme = f"com.googleusercontent.apps.{prefix}"
+
+          if google_scheme:
+              plist_path = Path("mobile/ios/Runner/Info.plist")
+              plist_data = plistlib.loads(plist_path.read_bytes())
+              url_types = plist_data.setdefault("CFBundleURLTypes", [])
+              existing = {
+                  s for item in url_types for s in item.get("CFBundleURLSchemes", [])
+              }
+              if google_scheme not in existing:
+                  url_types.append(
+                      {
+                          "CFBundleTypeRole": "Editor",
+                          "CFBundleURLName": "ru.vyatsu.ecotrack.google-oauth",
+                          "CFBundleURLSchemes": [google_scheme],
+                      }
+                  )
+                  plist_path.write_bytes(plistlib.dumps(plist_data))
+                  print("Added Google OAuth CFBundleURLSchemes entry to Info.plist.")
+          PY
+
+      - name: Build unsigned iOS release bundle
+        working-directory: mobile
+        run: flutter build ios --release --no-codesign --dart-define-from-file="$RUNNER_TEMP/dart_defines.json"
+
+      - name: Embed optional GoogleService-Info.plist from secret
+        env:
+          GOOGLE_SERVICE_INFO_PLIST_B64: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST_B64 }}
+        run: |
+          set -euo pipefail
+          if [ -n "${GOOGLE_SERVICE_INFO_PLIST_B64:-}" ]; then
+            PLIST_OUT="mobile/build/ios/iphoneos/Runner.app/GoogleService-Info.plist"
+            printf '%s' "$GOOGLE_SERVICE_INFO_PLIST_B64" | base64 --decode > "$PLIST_OUT"
+            plutil -lint "$PLIST_OUT"
+            echo "Embedded GoogleService-Info.plist into Runner.app (note: remote APNs push still requires paid aps-environment entitlement)."
+          else
+            echo "GOOGLE_SERVICE_INFO_PLIST_B64 secret not set; skipping GoogleService-Info.plist."
+          fi
+
+      - name: Package unsigned IPA
+        working-directory: mobile
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/dart_defines.json"
+          test -d build/ios/iphoneos/Runner.app
+          rm -rf build/ios/ipa_stage build/ios/ecotrack-ios-unsigned.ipa
+          mkdir -p build/ios/ipa_stage/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ios/ipa_stage/Payload/Runner.app
+          cd build/ios/ipa_stage
+          zip -r -y ../ecotrack-ios-unsigned.ipa Payload
+          ls -lh ../ecotrack-ios-unsigned.ipa
+
+      - name: Clean temporary dart-define file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/dart_defines.json"
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ecotrack-ios-unsigned
+          path: mobile/build/ios/ecotrack-ios-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14

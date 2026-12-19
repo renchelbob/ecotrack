@@ -209,6 +209,7 @@ final class AppRouter._() {
                 int.tryParse(state.uri.queryParameters['step'] ?? '') ?? 1;
             return OnboardingScreen(
               initialStep: step,
+              entrySource: state.uri.queryParameters['source'],
               mascotBuilder: _buildMascotWidget,
               onRequestStepsPermission: onRequestStepsPermission,
               onRequestGpsPermission: onRequestGpsPermission,

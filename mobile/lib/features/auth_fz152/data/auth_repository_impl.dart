@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ecotrack_mobile/core/analytics/analytics_service.dart';
 import 'package:ecotrack_mobile/core/error/app_error.dart';
 import 'package:ecotrack_mobile/core/error/result.dart';
 import 'package:ecotrack_mobile/core/network/dio_client.dart';
@@ -15,8 +16,9 @@ final class AuthRepositoryImpl(
   final TokenStore _tokenStore,
   final ProfileRepository _profileRepo,
   final OAuthPkceClient _pkceClient,
-  final PushProvider _pushProvider,
-) implements AuthRepository, AuthSessionNotifier {
+  final PushProvider _pushProvider, [
+  final AnalyticsService? analyticsService,
+]) implements AuthRepository, AuthSessionNotifier {
   static const String _onboardingSeenKey = 'ecotrack_onboarding_seen';
   static const String _policyVersion = '1.0.0-2026';
 
@@ -93,6 +95,7 @@ final class AuthRepositoryImpl(
           authProvider: value.authProvider,
           isForeignLabMode: value.isForeignProviderLabMode,
         );
+        await analyticsService?.setConsentActive(value.is152fzConsentActive);
         return Ok(
           AuthSession(
             accessToken: latestAccessToken,
@@ -118,6 +121,9 @@ final class AuthRepositoryImpl(
           final offlineLabMode =
               cachedProfile.isForeignProviderLabMode ||
               (storedLabMode ?? false);
+          await analyticsService?.setConsentActive(
+            cachedProfile.is152fzConsentActive,
+          );
           return Ok(
             AuthSession(
               accessToken: currentAccess,
@@ -201,6 +207,8 @@ final class AuthRepositoryImpl(
         isForeignLabMode: value.isForeignProviderLabMode,
       );
       await markOnboardingStepSeen();
+      await analyticsService?.setConsentActive(value.user.is152fzConsentActive);
+      analyticsService?.trackAuthOAuthCompleted(provider.wireName);
       if (!value.user.requiresFormalPhone && value.user.is152fzConsentActive) {
         unawaited(_registerPushTokenBestEffort(fingerprint));
       }
@@ -270,7 +278,11 @@ final class AuthRepositoryImpl(
     if (result case Ok()) {
       final consentGranted = action != 'revoked' && scope.personalData152fz;
       await _profileRepo.updateLocalConsentActive(isActive: consentGranted);
+      await analyticsService?.setConsentActive(consentGranted);
       if (consentGranted) {
+        analyticsService?.trackConsent152FzAccepted(
+          gpsEnabled: scope.backgroundGeolocation,
+        );
         final fingerprint = await _tokenStore.getOrCreateDeviceFingerprint();
         unawaited(_registerPushTokenBestEffort(fingerprint));
       }
@@ -346,6 +358,8 @@ final class AuthRepositoryImpl(
   }
 
   Future<void> _clearLocalSession() async {
+    await analyticsService?.syncExperimentAssignment(null);
+    await analyticsService?.setConsentActive(true);
     await _tokenStore.clearTokens();
     final prefs = await SharedPreferences.getInstance();
     final onboardingSeen = prefs.getBool(_onboardingSeenKey) ?? false;

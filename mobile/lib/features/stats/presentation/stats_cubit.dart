@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ecotrack_mobile/core/analytics/analytics_service.dart';
 import 'package:ecotrack_mobile/core/error/app_error.dart';
 import 'package:ecotrack_mobile/core/error/result.dart';
 import 'package:ecotrack_mobile/features/map_activity/domain/map_models.dart';
@@ -68,6 +69,7 @@ final class StatsCubit(
   final FriendsRepository _friendsRepo, [
   MapActivityRepository? mapRepo,
   int? Function()? readOfflineTimestamp,
+  AnalyticsService? analytics,
 ]) extends Cubit<StatsState> {
   this : super(const StatsLoading()) {
     if (mapRepo != null) {
@@ -83,6 +85,7 @@ final class StatsCubit(
   static const int _historyPageSize = 20;
 
   final int? Function()? _readOfflineTimestamp = readOfflineTimestamp;
+  final AnalyticsService _analytics = analytics ?? NoopAnalyticsService();
   StreamSubscription<DailyActivitySummary>? _mapSummarySub;
 
   static String _todayLocalIso() {
@@ -131,6 +134,7 @@ final class StatsCubit(
             clearBannerError: true,
           ),
         );
+        _analytics.trackStatsViewed(period);
       case Err(:final error):
         emit(latest.copyWith(isRefreshing: false, bannerError: error));
     }
@@ -274,6 +278,7 @@ final class StatsCubit(
             bannerError: nonFatalError,
           ),
         );
+        _analytics.trackStatsViewed(period);
     }
   }
 

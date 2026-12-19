@@ -13,6 +13,9 @@ final class ShopRepositoryImpl(final DioClient _dioClient)
   static const String _catalogCacheKey = 'ecotrack_shop_catalog_cache';
   static const String _ordersCacheKey = 'ecotrack_shop_orders_cache';
 
+  bool _lastOrdersFromCache = false;
+  bool get lastOrdersFromCache => _lastOrdersFromCache;
+
   @override
   Future<Result<ShopCatalogResponse, AppError>> getCatalog({
     String? category,
@@ -87,6 +90,7 @@ final class ShopRepositoryImpl(final DioClient _dioClient)
 
     switch (netRes) {
       case Ok(:final value):
+        _lastOrdersFromCache = false;
         if (offset == 0) {
           final prefs = await SharedPreferences.getInstance();
           await prefs.setString(_ordersCacheKey, jsonEncode(value.toJson()));
@@ -96,6 +100,7 @@ final class ShopRepositoryImpl(final DioClient _dioClient)
         if (_isOfflineError(error)) {
           final cached = await _readCachedOrders();
           if (cached != null) {
+            _lastOrdersFromCache = true;
             return Ok(cached);
           }
         }
