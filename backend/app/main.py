@@ -16,6 +16,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.api.admin_routes import router as admin_router
 from app.api.dependencies import database_connection, get_database_pool
 from app.api.errors import (
     REQUEST_ID_HEADER,
@@ -27,6 +28,7 @@ from app.api.errors import (
     load_catalog,
     request_trace_id,
 )
+from app.api.media_routes import router as media_router
 from app.api.rate_limit import RateLimitMiddleware
 from app.api.v1.router import register_v1_routes
 from app.config import PROJECT_ROOT, BrowserSettings, RuntimeSettings, load_settings
@@ -150,6 +152,8 @@ class RequestIdMiddleware:
 app.add_middleware(ConfiguredCors)
 app.add_middleware(RequestIdMiddleware)
 register_v1_routes(app)
+app.include_router(media_router)
+app.include_router(admin_router)
 
 
 @app.exception_handler(RequestValidationError)

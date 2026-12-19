@@ -102,6 +102,17 @@ jobs:
           path: /tmp/staging-bundle
           retention-days: 30
 
+      - name: Verify live staging server (Render + Neon)
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          STAGING_BASE_URL: https://ecotrack-api-0nri.onrender.com
+        run: |
+          if [ -n "$RENDER_DEPLOY_HOOK_URL" ]; then
+            curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL" > /dev/null
+          fi
+          curl --retry 15 --retry-all-errors --retry-delay 5 --max-time 20 -fsS "$STAGING_BASE_URL/healthz" | jq -e '.status == "ok"'
+          curl --retry 6 --retry-all-errors --retry-delay 5 --max-time 20 -fsS "$STAGING_BASE_URL/readyz" | jq -e '.status == "ready" and .postgres_connected == true'
+
   publish-production:
     name: Publish Production Release
     if: startsWith(github.ref, 'refs/tags/v')

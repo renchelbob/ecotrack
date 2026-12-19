@@ -308,7 +308,9 @@ final class const _VehicleFormBody({
                   ),
                   onChanged: onConsumptionChanged,
                   decoration: InputDecoration(
-                    labelText: 'Значение ($unit)',
+                    hintText: 'Например, 8,5',
+                    prefixIcon: const Icon(PhosphorIconsRegular.gauge),
+                    suffixText: unit,
                     errorText: consumptionError,
                     errorMaxLines: 2,
                   ),

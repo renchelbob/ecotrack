@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dio_cache_interceptor/dio_cache_interceptor.dart';
+import 'package:ecotrack_mobile/core/analytics/analytics_service.dart';
 import 'package:ecotrack_mobile/core/cache/tile_cache_store_provider.dart';
 import 'package:ecotrack_mobile/core/error/app_error.dart';
 import 'package:ecotrack_mobile/core/error/result.dart';
@@ -62,6 +63,8 @@ final class const MapWasteReportSubmitted({
 
 final class const MapWastePointSuggested(final SuggestWastePointRequest request)
     extends MapActivityEvent;
+
+final class const MapGroupBFeedbackDismissed() extends MapActivityEvent;
 
 final class const MapLocateMeRequested() extends MapActivityEvent;
 
@@ -147,15 +150,23 @@ final class const MapActivityReady({
   required final MapRouteViewState routeView,
   required final MapWasteViewState wasteView,
   final ({double lat, double lon, double accuracy})? currentPosition,
+  final AbExperimentGroup? abGroup,
+  final int? lastAnnotatedCo2Grams,
   final bool isSubmitting = false,
   final AppError? bannerError,
   final String? feedbackMessage,
 }) extends MapActivityState {
+  bool get showGroupBRouteFeedback =>
+      abGroup == .b && lastAnnotatedCo2Grams != null;
+
   MapActivityReady copyWith({
     MapScreenMode? mode,
     MapRouteViewState? routeView,
     MapWasteViewState? wasteView,
     ({double lat, double lon, double accuracy})? currentPosition,
+    AbExperimentGroup? abGroup,
+    int? lastAnnotatedCo2Grams,
+    bool clearGroupBRouteFeedback = false,
     bool? isSubmitting,
     AppError? bannerError,
     String? feedbackMessage,
@@ -165,6 +176,10 @@ final class const MapActivityReady({
     routeView: routeView ?? this.routeView,
     wasteView: wasteView ?? this.wasteView,
     currentPosition: currentPosition ?? this.currentPosition,
+    abGroup: abGroup ?? this.abGroup,
+    lastAnnotatedCo2Grams: clearGroupBRouteFeedback
+        ? null
+        : (lastAnnotatedCo2Grams ?? this.lastAnnotatedCo2Grams),
     isSubmitting: isSubmitting ?? this.isSubmitting,
     bannerError: clearFeedback ? null : (bannerError ?? this.bannerError),
     feedbackMessage: clearFeedback
@@ -175,8 +190,9 @@ final class const MapActivityReady({
 
 final class MapActivityBloc(
   final MapActivityRepository _mapRepo,
-  final ProfileRepository _profileRepo,
-) extends Bloc<MapActivityEvent, MapActivityState> {
+  final ProfileRepository _profileRepo, [
+  AnalyticsService? analytics,
+]) extends Bloc<MapActivityEvent, MapActivityState> {
   this : super(const MapActivityLoading()) {
     on<MapStarted>(_onStarted);
     on<MapModeToggled>(_onModeToggled);
@@ -191,6 +207,7 @@ final class MapActivityBloc(
     on<MapWastePointClosed>(_onWastePointClosed);
     on<MapWasteReportSubmitted>(_onWasteReportSubmitted);
     on<MapWastePointSuggested>(_onWastePointSuggested);
+    on<MapGroupBFeedbackDismissed>(_onGroupBFeedbackDismissed);
     on<MapLocateMeRequested>(_onLocateMe);
     on<MapFeedbackCleared>(_onFeedbackCleared);
     on<_MapPositionObserved>(_onPositionObserved);
@@ -198,6 +215,8 @@ final class MapActivityBloc(
     on<_MapProfileObserved>(_onProfileObserved);
     on<_MapGpsTrackingChanged>(_onGpsTrackingChanged);
   }
+
+  final AnalyticsService _analytics = analytics ?? NoopAnalyticsService();
 
   StreamSubscription<({double lat, double lon, double accuracy})>? _posSub;
   StreamSubscription<DailyActivitySummary>? _summarySub;
@@ -307,9 +326,13 @@ final class MapActivityBloc(
               WastePointsBboxResponse.defaultAttributionBannerRu,
         ),
         currentPosition: pos,
+        abGroup: _analytics.currentAssignment?.abGroup,
         bannerError: detailRes.errorOrNull ?? wasteRes.errorOrNull,
       ),
     );
+    if (event.initialMode == .recyclingMap) {
+      _analytics.trackRsoMapOpened();
+    }
   }
 
   Future<void> _subscribeAuxiliaryStreams(String targetDate) async {
@@ -336,7 +359,15 @@ final class MapActivityBloc(
     Emitter<MapActivityState> emit,
   ) async {
     if (state case final MapActivityReady ready) {
+      final switchingToRecycling =
+          event.mode == .recyclingMap && ready.mode != .recyclingMap;
       emit(ready.copyWith(mode: event.mode, clearFeedback: true));
+      if (switchingToRecycling) {
+        final filter = ready.wasteView.activeFilters.length == 1
+            ? ready.wasteView.activeFilters.first.wireName
+            : 'all';
+        _analytics.trackRsoMapOpened(fractionFilter: filter);
+      }
       final box = _lastBbox ?? _defaultBboxForPosition(ready.currentPosition);
       final fetchedAt = _lastWasteFetchAt;
       final isStale =
@@ -478,9 +509,28 @@ final class MapActivityBloc(
         final isSameDate = current.routeView.selectedDateIso == mutationDate;
         switch (res) {
           case Ok(:final value):
+            final dayScope = mutationDate == _todayIso()
+                ? 'today'
+                : 'yesterday';
+            final trackedModes = <String>{};
+            for (final allocation in event.allocations) {
+              if (trackedModes.add(allocation.replacedTransportMode.wireName)) {
+                _analytics.trackRouteTransportAnnotated(
+                  transportModeWire: allocation.replacedTransportMode.wireName,
+                  dayScope: dayScope,
+                );
+              }
+            }
+            if (trackedModes.isEmpty) {
+              _analytics.markRouteAnnotatedTrigger();
+            }
+            final activeGroup =
+                _analytics.currentAssignment?.abGroup ?? current.abGroup;
             emit(
               current.copyWith(
                 isSubmitting: false,
+                abGroup: activeGroup,
+                lastAnnotatedCo2Grams: value.summary.allocatedCo2SavedGrams,
                 routeView: isSameDate
                     ? current.routeView.copyWith(detail: value)
                     : current.routeView,
@@ -614,6 +664,10 @@ final class MapActivityBloc(
           clearFeedback: true,
         ),
       );
+      final trackedFilter = nextFilters.isEmpty
+          ? 'all'
+          : (fraction?.wireName ?? nextFilters.first.wireName);
+      _analytics.trackRsoMapOpened(fractionFilter: trackedFilter);
       final box = _lastBbox ?? _defaultBboxForPosition(ready.currentPosition);
       add(
         MapWastePointsBboxChanged(
@@ -739,6 +793,18 @@ final class MapActivityBloc(
                       : p,
                 )
                 .toList();
+            final fractionCode =
+                latestDetail?.acceptedFractions.firstOrNull?.wireName ??
+                (refreshedCurrent
+                        .wasteView
+                        .activeFilters
+                        .firstOrNull
+                        ?.wireName ??
+                    'all');
+            _analytics.trackRsoPointVerified(
+              reportTypeWire: event.reportType.wireName,
+              fraction: fractionCode,
+            );
             emit(
               refreshedCurrent.copyWith(
                 isSubmitting: false,
@@ -876,6 +942,15 @@ final class MapActivityBloc(
   ) {
     if (state case final MapActivityReady ready) {
       emit(ready.copyWith(clearFeedback: true));
+    }
+  }
+
+  void _onGroupBFeedbackDismissed(
+    MapGroupBFeedbackDismissed event,
+    Emitter<MapActivityState> emit,
+  ) {
+    if (state case final MapActivityReady ready) {
+      emit(ready.copyWith(clearGroupBRouteFeedback: true));
     }
   }
 

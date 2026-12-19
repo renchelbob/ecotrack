@@ -4,7 +4,7 @@ import string
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from ipaddress import IPv4Address, IPv6Address
-from uuid import UUID
+from uuid import NAMESPACE_DNS, UUID, uuid5
 
 import asyncpg
 import jwt
@@ -45,6 +45,9 @@ def _friend_code() -> str:
     return f"ECO-{code[:4]}-{code[4:]}"
 
 
+WELCOME_BONUS_POINTS = 100
+
+
 async def _create_user(
     connection: asyncpg.Connection, identity: OAuthIdentity, *, google: bool
 ) -> UUID:
@@ -69,6 +72,21 @@ async def _create_user(
                 "INSERT INTO user_mascot_inventory (user_id, accessory_code)"
                 " VALUES ($1, 'leaf_sprout_hat')",
                 user_id,
+            )
+            await connection.execute(
+                """
+                INSERT INTO point_ledger (
+                    user_id, idempotency_key, operation_type, points_delta,
+                    reference_entity_type, reference_entity_id, description
+                ) VALUES (
+                    $1, $2, 'admin_adjustment', $3,
+                    'users', $1, 'Приветственный бонус за регистрацию'
+                )
+                ON CONFLICT (idempotency_key) DO NOTHING
+                """,
+                user_id,
+                uuid5(NAMESPACE_DNS, f"welcome-bonus:{user_id}"),
+                WELCOME_BONUS_POINTS,
             )
             return user_id
     raise CatalogException("INTERNAL_SERVER_ERROR")

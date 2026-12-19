@@ -83,15 +83,15 @@ async def update_forest(
 
 
 async def complete_challenge(connection: asyncpg.Connection, challenge_id: UUID) -> None:
-    completed = await connection.fetchval(
+    reward_points = await connection.fetchval(
         """
         UPDATE shared_forest_challenges SET is_completed = true
         WHERE id = $1 AND NOT is_completed AND current_co2_saved_grams >= target_co2_saved_grams
-        RETURNING id
+        RETURNING reward_points
         """,
         challenge_id,
     )
-    if completed is None:
+    if not isinstance(reward_points, int):
         return
     contributors = await connection.fetch(
         """
@@ -105,7 +105,7 @@ async def complete_challenge(connection: asyncpg.Connection, challenge_id: UUID)
         """
         INSERT INTO point_ledger (user_id, idempotency_key, operation_type, points_delta,
                                   reference_entity_type, reference_entity_id, description)
-        VALUES ($1, $2, 'challenge_reward', 50, 'shared_forest_challenges', $3,
+        VALUES ($1, $2, 'challenge_reward', $4, 'shared_forest_challenges', $3,
                 'Награда за завершение челленджа «Общий лес»')
         ON CONFLICT (idempotency_key) DO NOTHING
         """,
@@ -114,6 +114,7 @@ async def complete_challenge(connection: asyncpg.Connection, challenge_id: UUID)
                 row["user_id"],
                 uuid5(NAMESPACE_DNS, f"shared-forest:{challenge_id}:{row['user_id']}"),
                 challenge_id,
+                reward_points,
             )
             for row in contributors
         ],

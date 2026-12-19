@@ -1,94 +1,125 @@
 # EcoTrack (ЭкоТрек)
 
-> **Contract-First Monorepo** для платформы учёта экологической активности, снижения выбросов CO₂ и сдачи вторсырья (РСО) в соответствии с законодательством РФ (152-ФЗ, 406-ФЗ).
+EcoTrack — мобильное приложение и серверная часть для учёта повседневных экологических привычек. Приложение считает пешие шаги и маршруты с датчиков телефона, переводит их в сэкономленный CO₂, показывает на карте пункты раздельного сбора отходов (РСО) и начисляет баллы, которые можно обменять на купоны партнёров и награды для маскота.
 
----
+Персональные данные, согласия и удаление аккаунта построены с учётом требований 152-ФЗ и 406-ФЗ РФ.
 
-## 1. Архитектура монорепозитория
+## Что умеет приложение
 
-Репозиторий спроектирован по парадигме **Contract-First**: канонические контракты базы данных, REST API и кодов ошибок зафиксированы в `/contracts/` и являются неизменяемым единым источником правды (Single Source of Truth).
+Приложение состоит из пяти вкладок, а со стороны сервера дополнено веб-админкой на `/admin`.
+
+### Главная и маскот-лис
+
+На главном экране видны дневной прогресс по шагам и экономии CO₂, текущая серия активных дней, баланс баллов и векторный лис, нарисованный на Canvas. Настроение и внешний вид лиса меняются от прогресса за день и надетых аксессуаров. При первой регистрации пользователь получает 100 приветственных баллов.
+
+### Карта активности и пункты РСО
+
+Карта работает на базе OpenStreetMap (`flutter_map`) и переключается между двумя режимами:
+
+- маршруты по дням с фоновой записью GPS (интервал от 30 секунд до 5 минут, остановка трекинга прямо из шторки уведомлений) и разметкой участков пути, где пользователь прошёл пешком вместо поездки на машине или другом транспорте;
+- карта пунктов РСО рядом с фильтрацией по фракциям вторсырья, просмотром карточек пунктов, добавлением новых точек и отправкой отчётов об их работе.
+
+### Статистика и «Общий лес»
+
+Экран собирает графики шагов и сэкономленного CO₂ по дням, неделям и месяцам, переводит граммы выбросов в понятные бытовые эквиваленты и хранит историю активности. Там же отображается еженедельный совместный челлендж «Общий лес» и рейтинг друзей.
+
+### Магазин наград
+
+В магазине доступны купоны и QR-промокоды партнёров, заморозка серии, виртуальные экопожертвования и аксессуары для лиса. У экрана есть корзина, история заказов и журнал начислений и списаний баллов. Логотипы партнёров кэшируются на устройстве, поэтому не перезагружаются по сети при каждом открытии вкладки.
+
+### Профиль, друзья и управление данными (152-ФЗ)
+
+В профиле настраиваются дневные цели по шагам и CO₂, параметры личного автомобиля (вид топлива и расход на 100 км для расчёта экономии CO₂), приватность статистики и уведомления. Друзей можно добавить по коду или через QR-сканер камеры, а затем отправить им push-напоминание «Разбудить зверька». В отдельном разделе доступны журнал согласий по 152-ФЗ, отзыв согласия и полное удаление аккаунта с выдачей квитанции.
+
+### Веб-админка
+
+По адресу `/admin` (защищённому HTTP Basic Auth) управляются каталог магазина, логотипы партнёров (`/media/{key}`) и параметры совместных челленджей «Общий лес».
+
+## Технический стек
+
+Мобильный клиент (`mobile/`): Flutter (Android, API 26+), Dart 3, `flutter_bloc`, `go_router`, `dio`, `flutter_map`, `mobile_scanner` 7.x, Firebase Cloud Messaging. Данные кэшируются в локальном SQLite в режиме WAL с outbox-очередью, поэтому шаги, маршруты и настройки сохраняются офлайн и досылаются при появлении сети.
+
+Бэкенд (`backend/`): FastAPI на Python 3.14, `asyncpg`, PostgreSQL 17 с PostGIS 3.5, Alembic, Pydantic v2. Вход работает через OAuth 2.1 + PKCE (VK ID, Яндекс ID и Google OAuth для лабораторного режима). Баланс баллов пересчитывается триггером из неизменяемого журнала `point_ledger`, а мутации защищены ключами идемпотентности.
+
+## Структура репозитория
 
 ```text
 ecotrack/
-├── AGENTS.md                           # Регламент монорепозитория, матрица ролей (Dev 1 / Dev 2) и правила
-├── Makefile                            # Единый интерфейс верификации, линтинга и сборки
-├── docker-compose.yml                  # Локальный стек: PostgreSQL 17 + PostGIS 3.5 + FastAPI
-├── .env.example                        # Шаблон переменных окружения для разработки
-├── README.md                           # Описание проекта и быстрый старт
-│
-├── contracts/                          # КАНОНИЧЕСКИЕ КОНТРАКТЫ (LOCKED SSOT)
-│   ├── schema.sql                      # DDL PostgreSQL 17 + PostGIS (29 таблиц, 14 ENUM, триггеры иммутабельности)
-│   ├── client_sqlite_schema.sql        # DDL SQLite 3 WAL для Flutter (12 таблиц, outbox-очередь, CHECK)
-│   ├── openapi.yaml                    # Спецификация OpenAPI 3.1.0 (38 эндпоинтов, 88 схем, OAuth 2.1)
-│   └── error_catalog.json              # Машиночитаемый каталог 63 бизнес-ошибок с русскими текстами
-│
-├── specs/                              # ТЕХНИЧЕСКИЕ СПЕЦИФИКАЦИИ (Progressive Disclosure)
-│   ├── 01-product-and-ux-spec.md       # Требования к продукту, 5 табов, логика маскота-лиса, экран 152-ФЗ
-│   ├── 02-domain-math-and-algorithms.md# Формула CO₂, классификатор шаги+GPS, антифрод, скоринг РСО
-│   ├── 03-backend-architecture-and-152fz.md # Архитектура FastAPI (Python 3.14), asyncpg, право на забвение
-│   ├── 04-postgis-and-rso-data-pipeline.md  # ETL-пайплайн (OSM PBF + data.mos.ru), GiST-индексация точек РСО
-│   ├── 05-mobile-flutter-architecture.md    # Flutter BLoC, zero-build_runner, Canvas-маскот, оффлайн
-│   ├── 06-offline-sync-and-sensors.md       # Автомат синхронизации outbox, датчики шагов и геолокации
-│   ├── 07-devops-docker-and-vps-deployment.md# Dockerfile (<= 100 МБ), деплой на российский VPS
-│   └── 08-verification-and-quality-gates.md # 4 уровня качества (icontract, Hypothesis, Schemathesis, stress)
-│
-├── backend/                            # МОДУЛЬ БЭКЕНДА (Зона ответственности Разработчика 1)
-│   ├── Dockerfile                      # Многоэтапный легковесный образ python:3.14-slim (<= 100 МБ)
-│   ├── pyproject.toml                  # Конфигурация uv, ruff, basedpyright, pytest, hypothesis
-│   ├── AGENTS.md                       # Инструкции и ограничения для бэкенд-разработчика
-│   ├── alembic/                        # Миграции базы данных
-│   ├── app/                            # Исходный код API
-│   └── tests/                          # Тесты (PBT, Schemathesis, CrossHair)
-│
-├── mobile/                             # МОДУЛЬ МОБИЛЬНОГО КЛИЕНТА (Зона ответственности Разработчика 2)
-│   ├── pubspec.yaml                    # Зафиксированные зависимости Flutter (BLoC, Dio, SQLite3, FlutterMap)
-│   ├── analysis_options.yaml           # Строгий линтер (dart_code_linter + import_lint)
-│   ├── AGENTS.md                       # Инструкции для мобильного разработчика (3 файла-исключения)
-│   ├── assets/                         # Схемы SQLite и каталог ошибок в бандле приложения
-│   ├── lib/                            # Feature-first архитектура приложения на Flutter
-│   └── test/                           # Тесты (glados PBT, outbox FSM)
-│
-├── screens/                            # ЭТАЛОННЫЕ ЭКРАНЫ И ВАЙРФРЕЙМЫ (LOCKED VISUAL CANON, READ-ONLY)
-│   ├── wireframes.png                  # Общая панорама экранов
-│   ├── 07_Onboarding_... — 09_...      # 3 экрана онбординга и согласия 152-ФЗ (кнопки OAuth на 09)
-│   └── 14_Main_... — 23_Shop_...       # 10 финальных экранов приложения
-│
-├── scripts/
-│   ├── verify_contracts.py             # Скрипт автоматической верификации паритета 4 контрактов
-│   └── verify_mobile_gates.py          # Скрипт проверки мобильных ворот (screens, конфиги, запреты, тесты)
-│
-└── .agents/skills/                     # ВАЛИДИРОВАННЫЕ НАВЫКИ ДЛЯ AI-АГЕНТОВ
-    ├── dart-use-pattern-matching
-    ├── dart-use-primary-constructors
-    ├── flutter-fix-layout-issues
-    ├── flutter-implement-json-serialization
-    └── flutter-setup-declarative-routing
+├── mobile/              # Мобильное приложение на Flutter
+├── backend/             # REST API на FastAPI, миграции Alembic, админка и тесты
+├── contracts/           # OpenAPI 3.1, схемы PostgreSQL и SQLite, каталог ошибок
+├── specs/               # Продуктовые и технические спецификации
+├── docs/                # Документация по Git Flow, конфигурации, релизам и аналитике
+├── screens/             # Макеты экранов приложения
+├── scripts/             # Скрипты проверки контрактов, мобильных гейтов и сборки образов
+├── docker-compose.yml   # Локальный стек: PostGIS, миграции, API и ETL
+└── Makefile             # Команды запуска и верификации
 ```
 
----
+## Локальный запуск
 
-## 2. Быстрый старт и верификация
+### 1. Бэкенд и база данных
 
-### Проверка паритета контрактов (Слой 1 ворот качества)
-Контракты проверяются на 100% взаимное соответствие типов, ENUM-ов, CHECK-констрейнтов и статус-кодов:
+Скопируйте шаблон переменных окружения и заполните секреты в `.env`:
+
 ```bash
-uv run --with pyyaml python scripts/verify_contracts.py
+cp .env.example .env
 ```
 
-### Запуск базы данных и локального окружения
-```bash
-# Запуск PostgreSQL 17 + PostGIS 3.5
-docker compose up -d postgres
+Поднимите PostgreSQL 17 + PostGIS 3.5 и соберите API через Docker Compose:
 
-# Запуск полного стека разработки
+```bash
+docker compose up -d db
 docker compose up --build
 ```
 
----
+Если удобнее запускать API локально без контейнера, выполните миграции и запустите `uvicorn` через `uv`:
 
-## 3. Разделение ответственности и роли
+```bash
+uv run --directory backend --group migrations alembic upgrade head
+uv run --directory backend uvicorn app.main:app --reload --port 8000
+```
 
-Подробное описание ролей, правил разработки и запретов зафиксировано в [`AGENTS.md`](./AGENTS.md).
+После запуска API доступен на `http://127.0.0.1:8000`, проверка состояния — на `/healthz` и `/readyz`.
 
-* **Разработчик 1 (Backend, Data & DevOps):** отвечает за `/backend/**`, `/scripts/**`, `docker-compose.yml` и backend-цели `Makefile`.
-* **Разработчик 2 (Mobile Client):** отвечает за весь каталог `/mobile/**` (Flutter UI, BLoC-состояния, навигация `go_router`, локальная база SQLite WAL, экраны 152-ФЗ, а также три ключевых модуля `mascot_vector_painter.dart`, `outbox_dispatcher.dart`, `map_activity_screen.dart`) и mobile-цели `Makefile`.
+### 2. Мобильное приложение
+
+Установите зависимости и запустите клиент на подключённом Android-устройстве или эмуляторе:
+
+```bash
+cd mobile
+flutter pub get
+flutter run \
+  --dart-define=API_BASE_URL=http://10.0.2.2:8000 \
+  --dart-define=MAP_TILE_URL_TEMPLATE=https://tile.openstreetmap.org/{z}/{x}/{y}.png
+```
+
+Для сборки релизного APK под `arm64-v8a` передайте `API_BASE_URL`, `GOOGLE_OAUTH_CLIENT_ID` (если используется Google OAuth) и параметры подписи `ECOTRACK_KEYSTORE_*` (подробнее в [docs/RELEASE_AND_CONFIG.md](docs/RELEASE_AND_CONFIG.md)).
+
+## Проверки и тесты
+
+Основные проверки собраны в `Makefile` и запускаются в GitHub Actions:
+
+```bash
+# Паритет контрактов OpenAPI, SQLite, PostgreSQL и каталога ошибок
+make verify-contracts
+
+# Линтеры, строгая типизация и тесты бэкенда (требуется TEST_DATABASE_URL)
+make verify-backend
+
+# Проверки и тесты мобильного клиента
+cd mobile
+dart format --output=none --set-exit-if-changed lib test
+flutter analyze --fatal-infos --fatal-warnings
+dart analyze --fatal-infos --fatal-warnings
+dart run import_lint
+flutter test --no-pub -j 1
+```
+
+## Полезные ссылки внутри репозитория
+
+- Спецификация REST API: [contracts/openapi.yaml](contracts/openapi.yaml)
+- Схема базы данных PostgreSQL / PostGIS: [contracts/schema.sql](contracts/schema.sql)
+- Релизы, staging (Render + Neon) и переменные окружения: [docs/RELEASE_AND_CONFIG.md](docs/RELEASE_AND_CONFIG.md)
+- Правила ветвления и PR: [docs/GIT_FLOW.md](docs/GIT_FLOW.md)
+- История изменений: [CHANGELOG.md](CHANGELOG.md)

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:ecotrack_mobile/core/analytics/analytics_service.dart';
 import 'package:ecotrack_mobile/core/database/sqlite_database.dart';
 import 'package:ecotrack_mobile/core/error/app_error.dart';
 import 'package:ecotrack_mobile/core/error/result.dart';
@@ -282,6 +283,11 @@ final class _BenchmarkProfileRepo() implements ProfileRepository {
   Future<Result<UserProfile, AppError>> getProfile({
     bool forceRefresh = false,
   }) async => Ok(_benchmarkProfile());
+
+  @override
+  Future<Result<ExperimentAssignment, AppError>>
+  getExperimentAssignment() async =>
+      const Ok(ExperimentAssignment(anonUserId: 'bench-user', abGroup: .a));
 
   @override
   Future<Result<UserProfile, AppError>> updateProfile(

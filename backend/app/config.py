@@ -42,6 +42,8 @@ class Settings(RuntimeSettings):
     yandex_oauth_redirect_uri: str = "ecotrack://auth/callback"
     vk_oauth_client_id: str = ""
     vk_oauth_redirect_uri: str = "ecotrack://auth/callback"
+    admin_username: str = "admin"
+    admin_password: SecretStr | None = None
 
     @model_validator(mode="after")
     def validate_runtime_settings(self) -> Settings:

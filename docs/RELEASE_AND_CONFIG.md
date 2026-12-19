@@ -9,7 +9,7 @@
 | Контур | Ветка / триггер | Назначение | Инфраструктура |
 | :--- | :--- | :--- | :--- |
 | `local` | Локальная `feature/*` | Разработка и отладка | Локальный Docker (`docker-compose.yml`), `.env` из `.env.example` |
-| `staging` | `push` в `develop` | Предрелизная проверка и демонстрация MVP | GitHub Environment `staging`, образ `ghcr.io/renchelbob/ecotrack-api:staging`, deploy-bundle артефакт |
+| `staging` | `push` в `develop` | Предрелизная проверка и демонстрация MVP | GitHub Environment `staging`, образы `ghcr.io/renchelbob/ecotrack-api:staging` и `:sha-<commit>`, deploy-bundle артефакт, облачный тестовый сервер **Render** (`https://ecotrack-api-0nri.onrender.com`, `scripts/devops/Dockerfile.render`) + **Neon** (PostgreSQL + PostGIS) |
 | `production` | Тег `vX.Y.Z` на `main` | Целевой релизный контур | GitHub Environment `production`, образ `ghcr.io/renchelbob/ecotrack-api:vX.Y.Z`, GitHub Release; при выводе в эксплуатацию — хостинг в РФ (152-ФЗ) |
 
 ---
@@ -26,7 +26,7 @@
 3. Добавление новой переменной окружения в код обязательно сопровождается обновлением `.env.example` в том же PR. Отсутствие обязательных переменных из базового набора проверяется в CI (`Contracts & Config Gate`).
 
 ### 2.2 Секреты в CI/CD и запрет утечек
-1. Секреты тестового и релизного контуров задаются исключительно через **GitHub Repository / Environment Secrets** (`staging`, `production`) или `.env` непосредственно на целевом сервере/демо-ПК.
+1. Секреты тестового и релизного контуров задаются исключительно через **GitHub Repository / Environment Secrets** (`staging`, `production`), панель **Environment Variables / Secret Files** на тестовом сервере Render (`DATABASE_URL`, `JWT_SECRET_KEY`, `FZ152_DELETION_HMAC_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `fcm-service-account.json`) или `.env` непосредственно на целевом сервере/демо-ПК.
 2. В репозитории запрещено:
    - коммитить токены доступа (`ghp_`, `github_pat_`, ключи API), пароли БД, JSON сервисных аккаунтов FCM;
    - прописывать PAT-токены в URL удалённого репозитория (`.git/config`) — локальная аутентификация выполняется через credential helper (`git credential`);
@@ -55,6 +55,8 @@
    - Публикует образ в GitHub Container Registry: `ghcr.io/renchelbob/ecotrack-api:staging` и `:sha-<commit>`.
    - Поднимает эфемерный контейнер `postgis/postgis:17-3.5-alpine`, загружает `contracts/schema.sql` и проверяет старт runtime-образа.
    - Формирует и сохраняет в артефактах `ecotrack-staging-deploy-bundle` (`docker-compose.deploy.yml`, `contracts/schema.sql`, `contracts/openapi.yaml`, `contracts/error_catalog.json`, `.env.example`).
+   - Обновляет и проверяет живой тестовый сервер `staging` (**Render + Neon**, `https://ecotrack-api-0nri.onrender.com`): при наличии секрета `RENDER_DEPLOY_HOOK_URL` инициирует пересборку через Render Deploy Hook (иначе используется встроенный автодеплой Render по `develop`), после чего проверяет доступность `/healthz` и `/readyz` (`postgres_connected: true`).
+   - Веб-админка управления магазином, логотипами (`shop_media` -> `GET /media/{key}`) и совместными событиями «Общий лес» доступна на `/admin` по HTTP Basic Auth (`ADMIN_USERNAME` / `ADMIN_PASSWORD`; при пустом `ADMIN_PASSWORD` маршрут автоматически отключается с кодом `503`).
 
 2. **Релизная поставка `production` (тег `vX.Y.Z`)**:
    - Публикует неизменяемый образ `ghcr.io/renchelbob/ecotrack-api:vX.Y.Z` и тег `:latest`.

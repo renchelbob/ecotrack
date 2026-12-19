@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:ecotrack_mobile/core/analytics/analytics_service.dart';
 import 'package:ecotrack_mobile/core/error/app_error.dart';
 import 'package:ecotrack_mobile/core/error/result.dart';
 import 'package:ecotrack_mobile/core/utils/uuid_v7.dart';
@@ -53,6 +54,7 @@ final class const ShopLoaded({
   final String selectedCategory = 'Все',
   final String searchQuery = '',
   final bool isCheckingOut = false,
+  final bool isOrdersOfflineCached = false,
   final AppError? bannerError,
   final String? feedbackMessage,
 }) extends ShopState {
@@ -92,6 +94,7 @@ final class const ShopLoaded({
     String? selectedCategory,
     String? searchQuery,
     bool? isCheckingOut,
+    bool? isOrdersOfflineCached,
     AppError? bannerError,
     String? feedbackMessage,
     bool clearFeedback = false,
@@ -105,6 +108,7 @@ final class const ShopLoaded({
     selectedCategory: selectedCategory ?? this.selectedCategory,
     searchQuery: searchQuery ?? this.searchQuery,
     isCheckingOut: isCheckingOut ?? this.isCheckingOut,
+    isOrdersOfflineCached: isOrdersOfflineCached ?? this.isOrdersOfflineCached,
     bannerError: clearFeedback ? null : (bannerError ?? this.bannerError),
     feedbackMessage: clearFeedback
         ? null
@@ -116,8 +120,10 @@ final class const ShopFailure(final AppError error) extends ShopState;
 
 final class ShopBloc(
   final ShopRepository _shopRepo,
-  final ProfileRepository _profileRepo,
-) extends Bloc<ShopEvent, ShopState> {
+  final ProfileRepository _profileRepo, [
+  AnalyticsService? analytics,
+  bool Function()? readOrdersFromCache,
+]) extends Bloc<ShopEvent, ShopState> {
   this : super(const ShopLoading()) {
     on<ShopCatalogRequested>(_onCatalogRequested);
     on<ShopCategoryChanged>(_onCategoryChanged);
@@ -136,6 +142,9 @@ final class ShopBloc(
       (profile) => add(_ShopProfileUpdated(profile)),
     );
   }
+
+  final AnalyticsService _analytics = analytics ?? NoopAnalyticsService();
+  final bool Function()? _readOrdersFromCache = readOrdersFromCache;
 
   StreamSubscription<UserProfile>? _profileSub;
   String? _pendingCheckoutIdempotencyKey;
@@ -183,6 +192,7 @@ final class ShopBloc(
         final balance =
             profileRes.valueOrNull?.pointsBalance ??
             ledgerRes.valueOrNull?.pointsBalance;
+        final ordersCached = _readOrdersFromCache?.call() ?? false;
         if (state case final ShopLoaded loaded) {
           final reconciled = _reconcileCartWithCatalog(
             loaded.cart,
@@ -201,9 +211,13 @@ final class ShopBloc(
               clearLedgerError: ledgerRes.isOk,
               cart: reconciled,
               pointsBalance: balance ?? loaded.pointsBalance,
+              isOrdersOfflineCached: ordersCached,
               bannerError: ordersRes.errorOrNull,
               clearFeedback: ordersRes.errorOrNull == null,
             ),
+          );
+          _analytics.trackShopCatalogViewed(
+            category: normalizeShopCategorySlug(loaded.selectedCategory),
           );
         } else {
           emit(
@@ -213,9 +227,11 @@ final class ShopBloc(
               ledger: ledgerRes.valueOrNull,
               ledgerError: ledgerRes.errorOrNull,
               pointsBalance: balance ?? 0,
+              isOrdersOfflineCached: ordersCached,
               bannerError: ordersRes.errorOrNull,
             ),
           );
+          _analytics.trackShopCatalogViewed();
         }
     }
   }
@@ -252,7 +268,11 @@ final class ShopBloc(
 
   void _onCategoryChanged(ShopCategoryChanged event, Emitter<ShopState> emit) {
     if (state case final ShopLoaded loaded) {
-      emit(loaded.copyWith(selectedCategory: event.category ?? 'Все'));
+      final category = event.category ?? 'Все';
+      emit(loaded.copyWith(selectedCategory: category));
+      _analytics.trackShopCatalogViewed(
+        category: normalizeShopCategorySlug(category),
+      );
     }
   }
 
@@ -311,6 +331,10 @@ final class ShopBloc(
       }
       if (!reachedCap) {
         _clearPendingCheckoutKey();
+        _analytics.trackShopCartAdded(
+          itemTypeWire: event.item.itemType.wireName,
+          pointsCost: event.item.pricePoints,
+        );
       }
       emit(
         loaded.copyWith(
@@ -396,6 +420,20 @@ final class ShopBloc(
     switch (res) {
       case Ok(:final value):
         _clearPendingCheckoutKey();
+        final primaryItemType = value.lineItems.isNotEmpty
+            ? value.lineItems.first.itemType.wireName
+            : loaded.cart.first.item.itemType.wireName;
+        final itemsCount = value.lineItems.isNotEmpty
+            ? value.lineItems.fold<int>(
+                0,
+                (int sum, ShopOrderLineItem line) => sum + line.quantity,
+              )
+            : loaded.cartItemCount;
+        _analytics.trackShopOrderCompleted(
+          itemTypeWire: primaryItemType,
+          pointsSpent: value.totalPoints,
+          itemsCount: itemsCount,
+        );
         final profileFuture = _profileRepo.getProfile(forceRefresh: true);
         final catalogFuture = _shopRepo.getCatalog();
         final ledgerFuture = _shopRepo.getPointLedger();
@@ -479,7 +517,12 @@ final class ShopBloc(
     if (state case final ShopLoaded loaded) {
       switch (ordersRes) {
         case Ok(:final value):
-          emit(loaded.copyWith(orders: value.orders));
+          emit(
+            loaded.copyWith(
+              orders: value.orders,
+              isOrdersOfflineCached: _readOrdersFromCache?.call() ?? false,
+            ),
+          );
         case Err(:final error):
           emit(loaded.copyWith(bannerError: error));
       }

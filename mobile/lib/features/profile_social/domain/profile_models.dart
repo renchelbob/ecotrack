@@ -1,3 +1,4 @@
+import 'package:ecotrack_mobile/core/analytics/analytics_service.dart';
 import 'package:ecotrack_mobile/core/error/app_error.dart';
 import 'package:ecotrack_mobile/core/error/result.dart';
 import 'package:ecotrack_mobile/features/map_activity/domain/map_models.dart';
@@ -1017,6 +1018,8 @@ abstract interface class const ProfileRepository() {
   Stream<UserProfile> watchUserProfile();
 
   Future<Result<UserProfile, AppError>> getProfile({bool forceRefresh = false});
+
+  Future<Result<ExperimentAssignment, AppError>> getExperimentAssignment();
 
   Future<Result<UserProfile, AppError>> updateProfile(
     UpdateUserProfileRequest req,
