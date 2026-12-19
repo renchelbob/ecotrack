@@ -1,9 +1,11 @@
 import asyncio
 import os
+import re
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta, timezone
+from hashlib import sha256
 from pathlib import Path
 from threading import Event
 from urllib.parse import parse_qs
@@ -14,6 +16,7 @@ import httpx
 import pytest
 import schemathesis
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from starlette.routing import compile_path
 
 from app.api import dependencies
@@ -641,6 +644,93 @@ def test_login_returns_same_profile_and_consent_is_idempotent(oauth_client: Test
     assert history.json()["is_152fz_consent_active"] is False
     assert len(history.json()["entries"]) == 2
     assert exchange(oauth_client)["user"]["is_152fz_consent_active"] is False
+
+
+def test_experiment_assignment_switch_consent_and_erasure(
+    oauth_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    password = uuid4().hex
+    monkeypatch.setattr(app.state.settings, "admin_password", SecretStr(password))
+    auth = (app.state.settings.admin_username, password)
+    endpoint = "/api/v1/users/me/experiment"
+    session = exchange(oauth_client)
+    bearer = {"Authorization": f"Bearer {session['access_token']}"}
+    # These requests also cover auxiliary endpoints outside the canonical OpenAPI manifest.
+    oauth_client.event_hooks["response"].clear()
+    assert oauth_client.get(endpoint).status_code == 401
+    first = oauth_client.get(endpoint, headers=bearer)
+    assert first.status_code == 200
+    assert first.headers["Cache-Control"] == "no-store"
+    assignment = first.json()
+    assert set(assignment) == {"anon_user_id", "ab_group"}
+    anon_id = UUID(assignment["anon_user_id"])
+    assert anon_id.version == 4 and str(anon_id) != session["user"]["id"]
+    baseline = "A" if sha256(anon_id.bytes + b"ecotrack-ec31-v1").digest()[0] < 128 else "B"
+    assert assignment["ab_group"] == baseline
+    next_group = "B" if baseline == "A" else "A"
+
+    panel = oauth_client.get("/admin", auth=auth)
+    assert panel.status_code == 200
+    token = re.search(r'name="csrf_token" value="([a-f0-9]+)"', panel.text)
+    assert token is not None
+    data = {"anon_user_id": str(anon_id), "ab_group": next_group, "csrf_token": token[1]}
+    action = "/admin/experiment/group"
+    assert oauth_client.post(action, data=data).status_code == 401
+    assert (
+        oauth_client.post(action, auth=auth, data={**data, "csrf_token": "invalid"}).status_code
+        == 403
+    )
+    assert oauth_client.post(action, auth=auth, data={**data, "ab_group": "C"}).status_code == 422
+
+    changed = oauth_client.post(action, auth=auth, data=data, follow_redirects=True)
+    assert changed.status_code == 200
+    counts_pattern = r"<b>(\d+)</b><span>Группа ([AB])</span>"
+    before_counts = {group: int(count) for count, group in re.findall(counts_pattern, panel.text)}
+    after_counts = {group: int(count) for count, group in re.findall(counts_pattern, changed.text)}
+    assert after_counts[baseline] == before_counts[baseline] - 1
+    assert after_counts[next_group] == before_counts[next_group] + 1
+    assert oauth_client.get(endpoint, headers=bearer).json() == {
+        "anon_user_id": str(anon_id),
+        "ab_group": next_group,
+    }
+
+    other = exchange(oauth_client)
+    other_bearer = {"Authorization": f"Bearer {other['access_token']}"}
+    assert oauth_client.get(endpoint, headers=other_bearer).json()["ab_group"] == next_group
+    reset = oauth_client.post(
+        action, auth=auth, data={**data, "ab_group": baseline}, follow_redirects=False
+    )
+    assert reset.status_code == 303
+    assert oauth_client.get(endpoint, headers=other_bearer).json() == assignment
+
+    consent = oauth_client.post(
+        "/api/v1/users/me/consents",
+        headers={**other_bearer, "Idempotency-Key": str(uuid7())},
+        json={
+            "policy_version": "1.0.0-2026",
+            "action": "revoked",
+            "consent_scope": {
+                "personal_data_152fz": False,
+                "health_steps_sensor": False,
+                "background_geolocation": False,
+            },
+        },
+    )
+    assert consent.status_code == 201
+    blocked = oauth_client.get(endpoint, headers=other_bearer)
+    assert blocked.status_code == 403
+    assert blocked.json()["error_code"] == "FZ152_CONSENT_REVOKED"
+
+    deleted = oauth_client.request(
+        "DELETE",
+        "/api/v1/users/me",
+        headers={**other_bearer, "Idempotency-Key": str(uuid7())},
+        json={"confirmation_phrase": "DELETE_MY_DATA_152FZ", "deletion_reason": "Test"},
+    )
+    assert deleted.status_code == 200
+    assert oauth_client.get(endpoint, headers=other_bearer).status_code == 401
+    missing = oauth_client.post(action, auth=auth, data=data, follow_redirects=True)
+    assert "Анонимный ID не найден" in missing.text
 
 
 def test_refresh_reuse_revokes_sessions_and_logout_revokes_current(

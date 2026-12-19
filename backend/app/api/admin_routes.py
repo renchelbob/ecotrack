@@ -1,3 +1,4 @@
+import hmac
 import secrets
 from datetime import date, timedelta
 from typing import Annotated, Any
@@ -10,10 +11,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 from app.api.admin_views import render_admin_page
-from app.api.dependencies import Db
+from app.api.dependencies import AppSettings, Db
 from app.application import media_service
 from app.config import Settings
-from app.infrastructure.db.repositories import social_repo
+from app.application.auth_service import signing_key
+from app.infrastructure.db.repositories import experiment_repo, social_repo
 
 router = APIRouter(prefix="/admin", include_in_schema=False)
 basic_auth = HTTPBasic(auto_error=False)
@@ -58,6 +60,12 @@ def require_admin(
 
 
 AdminUser = Annotated[str, Depends(require_admin)]
+
+
+def _experiment_csrf_token(settings: Settings) -> str:
+    return hmac.digest(
+        signing_key(settings).encode("utf-8"), b"ecotrack:admin:ec31:set-group", "sha256"
+    ).hex()
 
 
 def _redirect(
@@ -106,6 +114,7 @@ async def _store_uploaded_logo(
 async def admin_dashboard(
     _admin: AdminUser,
     connection: Db,
+    settings: AppSettings,
     edit_item: UUID | None = None,
     edit_partner: UUID | None = None,
     edit_challenge: UUID | None = None,
@@ -143,13 +152,33 @@ async def admin_dashboard(
         items=items,
         media=media,
         challenges=challenges,
+        experiment_counts=await experiment_repo.group_counts(connection),
+        experiment_csrf_token=_experiment_csrf_token(settings),
         edit_item=editing_item,
         edit_partner=editing_partner,
         edit_challenge=editing_challenge,
         msg=msg,
         err=err,
     )
-    return HTMLResponse(content=html)
+    return HTMLResponse(content=html, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/experiment/group")
+async def save_experiment_group(
+    _admin: AdminUser,
+    connection: Db,
+    settings: AppSettings,
+    anon_user_id: Annotated[UUID, Form()],
+    ab_group: Annotated[experiment_repo.ExperimentGroup, Form()],
+    csrf_token: Annotated[str, Form(max_length=64)],
+) -> RedirectResponse:
+    if not secrets.compare_digest(
+        csrf_token.encode("utf-8"), _experiment_csrf_token(settings).encode("ascii")
+    ):
+        raise HTTPException(status_code=403, detail="Invalid form token")
+    if not await experiment_repo.set_group(connection, anon_user_id, ab_group):
+        return _redirect("experiment", err="Анонимный ID не найден")
+    return _redirect("experiment", msg=f"Назначена группа {ab_group}")
 
 
 @router.post("/partners/save")
