@@ -90,7 +90,7 @@ final class const MapRouteViewState({
   final List<TransportPresetItem> presets = const [],
   final double userCarGPerKm = 192.0,
   final bool isGpsEnabled = false,
-  final int gpsIntervalSeconds = 15,
+  final int gpsIntervalSeconds = 300,
   final bool isLoading = false,
 }) {
   MapRouteViewState copyWith({
@@ -214,6 +214,13 @@ final class MapActivityBloc(
 
   static final RegExp _isoDateRegex = RegExp(r'^\d{4}-\d{2}-\d{2}$');
 
+  static String formatGpsInterval(int seconds) {
+    if (seconds >= 60 && seconds % 60 == 0) {
+      return '${seconds ~/ 60}\u00A0мин';
+    }
+    return '$seconds\u00A0с';
+  }
+
   static String normalizeActivityDate(String? raw) {
     if (raw == null || raw.isEmpty || raw == 'today') {
       return _todayIso();
@@ -243,10 +250,28 @@ final class MapActivityBloc(
       return;
     }
 
-    final profileRes = await _profileRepo.getProfile();
-    final presetsRes = await _profileRepo.listTransportPresets();
-    final detailRes = await _mapRepo.getDailyActivityDetail(targetDate);
+    final profileFuture = _profileRepo.getProfile();
+    final presetsFuture = _profileRepo.listTransportPresets();
+    final detailFuture = _mapRepo.getDailyActivityDetail(targetDate);
     final pos = await _mapRepo.getLastKnownOrCurrentPosition();
+    if (isClosed || seq != _dateSelectionSeq) {
+      return;
+    }
+
+    final initialBbox = _defaultBboxForPosition(pos);
+    _lastBbox = initialBbox;
+    final wasteFuture = _mapRepo.queryWastePoints(
+      minLat: initialBbox.minLat,
+      minLon: initialBbox.minLon,
+      maxLat: initialBbox.maxLat,
+      maxLon: initialBbox.maxLon,
+      zoom: initialBbox.zoom,
+    );
+
+    final profileRes = await profileFuture;
+    final presetsRes = await presetsFuture;
+    final detailRes = await detailFuture;
+    final wasteRes = await wasteFuture;
     if (isClosed || seq != _dateSelectionSeq) {
       return;
     }
@@ -256,25 +281,12 @@ final class MapActivityBloc(
     final detail = detailRes.valueOrNull;
     final userCarGPerKm = profile?.personalVehicle?.computedCo2GPerKm ?? 192.0;
     final isGpsEnabled = profile?.isGpsTrackingEnabled ?? false;
-    final gpsInterval = profile?.gpsIntervalSeconds ?? 15;
+    final gpsInterval = profile?.gpsIntervalSeconds ?? 300;
 
     if (isGpsEnabled) {
       unawaited(
         _mapRepo.setGpsTrackingEnabled(true, intervalSeconds: gpsInterval),
       );
-    }
-
-    final initialBbox = _defaultBboxForPosition(pos);
-    _lastBbox = initialBbox;
-    final wasteRes = await _mapRepo.queryWastePoints(
-      minLat: initialBbox.minLat,
-      minLon: initialBbox.minLon,
-      maxLat: initialBbox.maxLat,
-      maxLon: initialBbox.maxLon,
-      zoom: initialBbox.zoom,
-    );
-    if (isClosed || seq != _dateSelectionSeq) {
-      return;
     }
 
     emit(
@@ -411,7 +423,7 @@ final class MapActivityBloc(
           current.copyWith(
             routeView: current.routeView.copyWith(isGpsEnabled: nextEnabled),
             feedbackMessage: nextEnabled
-                ? 'Запись GPS-маршрута включена ($interval с)'
+                ? 'Запись GPS-маршрута включена (${formatGpsInterval(interval)})'
                 : 'Запись GPS-маршрута остановлена',
           ),
         );
@@ -442,7 +454,8 @@ final class MapActivityBloc(
             routeView: current.routeView.copyWith(
               gpsIntervalSeconds: event.intervalSeconds,
             ),
-            feedbackMessage: 'Интервал GPS: ${event.intervalSeconds} сек',
+            feedbackMessage:
+                'Интервал GPS: ${formatGpsInterval(event.intervalSeconds)}',
           ),
         );
       }

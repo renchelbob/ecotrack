@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:ecotrack_mobile/core/database/outbox_dispatcher.dart';
 import 'package:ecotrack_mobile/core/database/sqlite_database.dart';
+import 'package:ecotrack_mobile/core/sensors/gps_background_handler.dart';
 import 'package:ecotrack_mobile/core/sensors/step_sensor_bridge.dart';
 import 'package:ecotrack_mobile/core/utils/co2_math.dart';
 import 'package:flutter/foundation.dart';
@@ -15,39 +16,11 @@ import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 
-final class _EcoTrackGpsTaskHandler() extends TaskHandler {
-  @override
-  Future<void> onStart(DateTime timestamp, TaskStarter starter) =>
-      Future<void>.value();
-
-  @override
-  void onRepeatEvent(DateTime timestamp) =>
-      FlutterForegroundTask.sendDataToMain(
-        GpsForegroundService.heartbeatActionId,
-      );
-
-  @override
-  Future<void> onDestroy(DateTime timestamp, bool isTimeout) =>
-      Future<void>.value();
-
-  @override
-  void onNotificationButtonPressed(String id) {
-    if (id == GpsForegroundService.stopGpsActionId) {
-      FlutterForegroundTask.sendDataToMain(id);
-    }
-  }
-}
-
 final class GpsForegroundService({
   final SqliteDatabase? db,
   final OutboxDispatcher? outboxDispatcher,
   final StepSensorBridge? stepBridge,
 }) with WidgetsBindingObserver {
-  @pragma('vm:entry-point')
-  static void _foregroundTaskCallback() {
-    FlutterForegroundTask.setTaskHandler(_EcoTrackGpsTaskHandler());
-  }
-
   static const String stopGpsActionId = 'stop_gps';
   static const String heartbeatActionId = 'gps_heartbeat';
   static const String _seededOffsetsPrefsKey =
@@ -80,6 +53,18 @@ final class GpsForegroundService({
   bool _disposed = false;
   int _lastBatchFlushMs = 0;
   int _trackingGeneration = 0;
+  int? _activeIntervalSeconds;
+
+  void initializeCommunicationPort() {
+    try {
+      FlutterForegroundTask.initCommunicationPort();
+      _registerTaskCallback();
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
+    }
+  }
 
   SqliteDatabase get _database => db ?? SqliteDatabase.instance;
 
@@ -124,7 +109,7 @@ final class GpsForegroundService({
           showNotification: false,
         ),
         foregroundTaskOptions: ForegroundTaskOptions(
-          eventAction: ForegroundTaskEventAction.repeat(15000),
+          eventAction: ForegroundTaskEventAction.repeat(60000),
         ),
       );
     } on PlatformException {
@@ -232,11 +217,15 @@ final class GpsForegroundService({
     if (!hasPermission) {
       return null;
     }
+    final lastKnown = await _readLastKnownPosition();
+    if (lastKnown != null) {
+      return lastKnown;
+    }
     try {
       final pos = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.medium,
-          timeLimit: Duration(seconds: 5),
+          timeLimit: Duration(seconds: 2),
         ),
       );
       if (!_isValidCoordinate(pos.latitude, pos.longitude)) {
@@ -248,9 +237,9 @@ final class GpsForegroundService({
         accuracy: _sanitizeNonNegFinite(pos.accuracy),
       );
     } on TimeoutException {
-      return await _readLastKnownPosition();
+      return null;
     } on PlatformException {
-      return await _readLastKnownPosition();
+      return null;
     } on MissingPluginException {
       return null;
     }
@@ -275,6 +264,11 @@ final class GpsForegroundService({
 
   Future<void> startTracking({required int intervalSeconds}) async {
     if (_disposed) {
+      return;
+    }
+    if (_isTracking &&
+        _activeIntervalSeconds == intervalSeconds &&
+        _positionSub != null) {
       return;
     }
     final gen = ++_trackingGeneration;
@@ -312,6 +306,7 @@ final class GpsForegroundService({
     _registerTaskCallback();
     _registerLifecycleObserver();
     _isTracking = true;
+    _activeIntervalSeconds = intervalSeconds;
     _lastBatchFlushMs = DateTime.now().millisecondsSinceEpoch;
     unawaited(stepBridge?.readPersistedBootCounter());
 
@@ -330,14 +325,14 @@ final class GpsForegroundService({
           notificationTitle: title,
           notificationText: text,
           notificationButtons: buttons,
-          callback: _foregroundTaskCallback,
+          callback: ecoTrackGpsForegroundTaskCallback,
         );
       } else {
         await FlutterForegroundTask.startService(
           notificationTitle: title,
           notificationText: text,
           notificationButtons: buttons,
-          callback: _foregroundTaskCallback,
+          callback: ecoTrackGpsForegroundTaskCallback,
         );
       }
     } on PlatformException {
@@ -1001,6 +996,7 @@ final class GpsForegroundService({
     _trackingGeneration += 1;
     final wasTracking = _isTracking;
     _isTracking = false;
+    _activeIntervalSeconds = null;
     _batchAgeTimer?.cancel();
     _batchAgeTimer = null;
     _unregisterTaskCallback();
@@ -1044,9 +1040,10 @@ final class GpsForegroundService({
       int distanceFilter,
       LocationAccuracy accuracy,
     ) = switch (intervalSeconds) {
-      <= 5 => (5, LocationAccuracy.best),
       <= 15 => (10, LocationAccuracy.high),
-      _ => (20, LocationAccuracy.medium),
+      <= 60 => (20, LocationAccuracy.medium),
+      <= 180 => (35, LocationAccuracy.medium),
+      _ => (50, LocationAccuracy.low),
     };
     if (defaultTargetPlatform == .iOS || defaultTargetPlatform == .macOS) {
       return AppleSettings(

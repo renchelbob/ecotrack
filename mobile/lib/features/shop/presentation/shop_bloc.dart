@@ -159,10 +159,14 @@ final class ShopBloc(
     ShopCatalogRequested event,
     Emitter<ShopState> emit,
   ) async {
-    final catalogRes = await _shopRepo.getCatalog();
-    final ordersRes = await _shopRepo.getMyOrders();
-    final profileRes = await _profileRepo.getProfile();
-    final ledgerRes = await _shopRepo.getPointLedger();
+    final catalogFuture = _shopRepo.getCatalog();
+    final ordersFuture = _shopRepo.getMyOrders();
+    final profileFuture = _profileRepo.getProfile();
+    final ledgerFuture = _shopRepo.getPointLedger();
+    final catalogRes = await catalogFuture;
+    final ordersRes = await ordersFuture;
+    final profileRes = await profileFuture;
+    final ledgerRes = await ledgerFuture;
     if (isClosed) return;
 
     switch (catalogRes) {
@@ -392,9 +396,12 @@ final class ShopBloc(
     switch (res) {
       case Ok(:final value):
         _clearPendingCheckoutKey();
-        await _profileRepo.getProfile(forceRefresh: true);
-        final catalogRes = await _shopRepo.getCatalog();
-        final ledgerRes = await _shopRepo.getPointLedger();
+        final profileFuture = _profileRepo.getProfile(forceRefresh: true);
+        final catalogFuture = _shopRepo.getCatalog();
+        final ledgerFuture = _shopRepo.getPointLedger();
+        await profileFuture;
+        final catalogRes = await catalogFuture;
+        final ledgerRes = await ledgerFuture;
         if (isClosed) return;
         if (state case final ShopLoaded current) {
           emit(

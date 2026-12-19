@@ -13,7 +13,7 @@ final class FcmPushProvider({
   final DioClient? dioClient,
   final FirebaseMessaging? messaging,
   final FlutterLocalNotificationsPlugin? localNotifications,
-}) implements PushProvider {
+}) implements PushProvider, DetachedPushTokenUnregistrar {
   static const String _lastTokenPrefsKey = 'ecotrack_last_push_token';
   static const String _channelId = 'ecotrack_social_nudges';
   static const String _channelName = 'Эко-уведомления и друзья';
@@ -265,6 +265,25 @@ final class FcmPushProvider({
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_lastTokenPrefsKey, token);
     }
+  }
+
+  @override
+  Future<String?> takeRegisteredTokenForDetachedUnregister() async {
+    var token = _lastRegisteredToken;
+    if (token == null) {
+      final prefs = await SharedPreferences.getInstance();
+      token = prefs.getString(_lastTokenPrefsKey);
+      await prefs.remove(_lastTokenPrefsKey);
+    } else {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_lastTokenPrefsKey);
+    }
+    _lastRegisteredToken = null;
+    _lastRegisteredDeviceId = null;
+    if (token == null || token.length < 8) {
+      return null;
+    }
+    return token;
   }
 
   @override

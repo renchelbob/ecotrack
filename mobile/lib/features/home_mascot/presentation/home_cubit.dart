@@ -121,8 +121,10 @@ final class HomeCubit(
           .listen(_onSummaryUpdated);
     }
 
-    final profileRes = await _profileRepo.getProfile();
-    final summaryRes = await _mapRepo.getTodaySummary();
+    final profileFuture = _profileRepo.getProfile();
+    final summaryFuture = _mapRepo.getTodaySummary();
+    final profileRes = await profileFuture;
+    final summaryRes = await summaryFuture;
     if (isClosed) return;
 
     final profile = switch (profileRes) {

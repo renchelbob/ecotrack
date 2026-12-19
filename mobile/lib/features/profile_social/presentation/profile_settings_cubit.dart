@@ -52,6 +52,8 @@ final class ProfileSettingsCubit(
   final AuthRepository _authRepo, {
   final Future<void> Function()? onLocalSessionCleared,
   final Future<void> Function()? onLogoutRequested,
+  final Future<void> Function(bool enabled, {int? intervalSeconds})?
+  onGpsTrackingChanged,
 }) extends Cubit<ProfileSettingsState> {
   this : super(const ProfileSettingsLoading()) {
     _profileSub = _profileRepo.watchUserProfile().listen(_onProfileBroadcast);
@@ -81,8 +83,10 @@ final class ProfileSettingsCubit(
   }
 
   Future<void> _refreshRewardsAfterProfileChange(UserProfile profile) async {
-    final badgesRes = await _profileRepo.listBadges();
-    final accessoriesRes = await _profileRepo.listMascotAccessories();
+    final badgesFuture = _profileRepo.listBadges();
+    final accessoriesFuture = _profileRepo.listMascotAccessories();
+    final badgesRes = await badgesFuture;
+    final accessoriesRes = await accessoriesFuture;
     if (isClosed) {
       return;
     }
@@ -98,43 +102,87 @@ final class ProfileSettingsCubit(
   }
 
   Future<void> load() async {
+    final prefsFuture = SharedPreferences.getInstance();
     if (state is! ProfileSettingsLoaded) {
-      emit(const ProfileSettingsLoading());
+      final cachedProfile = await _profileRepo.getCachedProfileSnapshot();
+      if (isClosed) {
+        return;
+      }
+      if (cachedProfile != null) {
+        final prefs = await prefsFuture;
+        if (isClosed) {
+          return;
+        }
+        emit(
+          ProfileSettingsLoaded(
+            profile: cachedProfile,
+            badges: const BadgesListResponse(
+              unlockedCount: 0,
+              totalCount: 0,
+              badges: [],
+            ),
+            accessories: const MascotInventoryResponse(accessories: []),
+            consents: ConsentHistoryListResponse(
+              is152fzConsentActive: cachedProfile.is152fzConsentActive,
+              entries: const [],
+            ),
+            pushNotificationsEnabled: prefs.getBool(_pushPrefKey) ?? true,
+          ),
+        );
+      } else {
+        emit(const ProfileSettingsLoading());
+      }
     }
-    final profileRes = await _profileRepo.getProfile(forceRefresh: true);
+
+    final profileFuture = _profileRepo.getProfile(forceRefresh: true);
+    final badgesFuture = _profileRepo.listBadges();
+    final accessoriesFuture = _profileRepo.listMascotAccessories();
+    final consentsFuture = _authRepo.getConsentHistory();
+
+    final profileRes = await profileFuture;
+    final badgesRes = await badgesFuture;
+    final accessoriesRes = await accessoriesFuture;
+    final consentsRes = await consentsFuture;
+    final prefs = await prefsFuture;
     if (isClosed) {
       return;
     }
+    final existing = state is ProfileSettingsLoaded
+        ? state as ProfileSettingsLoaded
+        : null;
     switch (profileRes) {
       case Err(:final error):
-        if (state is ProfileSettingsLoaded) {
-          final loaded = state as ProfileSettingsLoaded;
-          emit(loaded.copyWith(activeError: error, isSaving: false));
+        if (existing != null) {
+          emit(existing.copyWith(activeError: error, isSaving: false));
         } else {
           emit(ProfileSettingsFailure(error));
         }
       case Ok(value: final profile):
-        final badges = switch (await _profileRepo.listBadges()) {
+        final badges = switch (badgesRes) {
           Ok(:final value) => value,
-          Err() => const BadgesListResponse(
-            unlockedCount: 0,
-            totalCount: 0,
-            badges: [],
-          ),
+          Err() =>
+            existing?.badges ??
+                const BadgesListResponse(
+                  unlockedCount: 0,
+                  totalCount: 0,
+                  badges: [],
+                ),
         };
-        final accessories = switch (await _profileRepo
-            .listMascotAccessories()) {
+        final accessories = switch (accessoriesRes) {
           Ok(:final value) => value,
-          Err() => const MascotInventoryResponse(accessories: []),
+          Err() =>
+            existing?.accessories ??
+                const MascotInventoryResponse(accessories: []),
         };
-        final consents = switch (await _authRepo.getConsentHistory()) {
+        final consents = switch (consentsRes) {
           Ok(:final value) => value,
-          Err() => ConsentHistoryListResponse(
-            is152fzConsentActive: profile.is152fzConsentActive,
-            entries: const [],
-          ),
+          Err() =>
+            existing?.consents ??
+                ConsentHistoryListResponse(
+                  is152fzConsentActive: profile.is152fzConsentActive,
+                  entries: const [],
+                ),
         };
-        final prefs = await SharedPreferences.getInstance();
         final pushEnabled = prefs.getBool(_pushPrefKey) ?? true;
 
         if (!isClosed) {
@@ -170,13 +218,24 @@ final class ProfileSettingsCubit(
         ),
       );
 
-  Future<void> updateGpsPrefs({bool? enabled, int? intervalSeconds}) =>
-      _applyProfileUpdate(
-        UpdateUserProfileRequest(
-          isGpsTrackingEnabled: enabled,
-          gpsIntervalSeconds: intervalSeconds,
-        ),
+  Future<void> updateGpsPrefs({bool? enabled, int? intervalSeconds}) async {
+    final effectiveInterval =
+        intervalSeconds ??
+        (state is ProfileSettingsLoaded
+            ? (state as ProfileSettingsLoaded).profile.gpsIntervalSeconds
+            : null);
+    if (enabled != null) {
+      unawaited(
+        onGpsTrackingChanged?.call(enabled, intervalSeconds: effectiveInterval),
       );
+    }
+    await _applyProfileUpdate(
+      UpdateUserProfileRequest(
+        isGpsTrackingEnabled: enabled,
+        gpsIntervalSeconds: intervalSeconds,
+      ),
+    );
+  }
 
   Future<void> updatePrivacy({bool? isStatsVisibleToFriends}) =>
       _applyProfileUpdate(
@@ -334,22 +393,44 @@ final class ProfileSettingsCubit(
 
   Future<void> _applyProfileUpdate(UpdateUserProfileRequest req) async {
     if (state case final ProfileSettingsLoaded loaded) {
-      emit(loaded.copyWith(isSaving: true, clearError: true));
+      final previous = loaded.profile;
+      final optimistic = previous.copyWith(
+        displayName: req.displayName,
+        avatarUrl: req.avatarUrl,
+        dailyStepGoal: req.dailyStepGoal,
+        dailyCo2GoalGrams: req.dailyCo2GoalGrams,
+        strideLengthCm: req.strideLengthCm,
+        gpsIntervalSeconds: req.gpsIntervalSeconds,
+        isGpsTrackingEnabled: req.isGpsTrackingEnabled,
+        isStatsVisibleToFriends: req.isStatsVisibleToFriends,
+      );
+      emit(
+        loaded.copyWith(profile: optimistic, isSaving: true, clearError: true),
+      );
       final res = await _profileRepo.updateProfile(req);
       if (isClosed) {
         return;
       }
+      final current = state is ProfileSettingsLoaded
+          ? state as ProfileSettingsLoaded
+          : loaded;
       switch (res) {
         case Ok(value: final updated):
           emit(
-            loaded.copyWith(
+            current.copyWith(
               profile: updated,
               isSaving: false,
               clearError: true,
             ),
           );
         case Err(:final error):
-          emit(loaded.copyWith(isSaving: false, activeError: error));
+          emit(
+            current.copyWith(
+              profile: previous,
+              isSaving: false,
+              activeError: error,
+            ),
+          );
       }
     }
   }

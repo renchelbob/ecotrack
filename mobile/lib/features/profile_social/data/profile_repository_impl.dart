@@ -81,18 +81,62 @@ final class ProfileRepositoryImpl(
     final cached = await _profileDao.getCachedProfile(vehicle: cachedVehicle);
     final payload = req.toJson();
 
-    final result = await _dioClient.patch<UserProfile>(
-      '/api/v1/users/me',
-      data: payload,
-      parser: (data) => _parseOrThrow(
-        data,
-        (map) => UserProfile.fromJson(
-          map,
-          authProviderOverride: cached?.authProvider,
-          isForeignLabModeOverride: cached?.isForeignProviderLabMode,
-        ),
-      ),
-    );
+    UserProfile? optimistic;
+    if (cached != null) {
+      optimistic = cached.copyWith(
+        displayName: req.displayName,
+        avatarUrl: req.avatarUrl,
+        dailyStepGoal: req.dailyStepGoal,
+        dailyCo2GoalGrams: req.dailyCo2GoalGrams,
+        strideLengthCm: req.strideLengthCm,
+        gpsIntervalSeconds: req.gpsIntervalSeconds,
+        isGpsTrackingEnabled: req.isGpsTrackingEnabled,
+        isStatsVisibleToFriends: req.isStatsVisibleToFriends,
+      );
+      await _profileDao.upsertProfile(
+        optimistic,
+        authProvider: cached.authProvider,
+        isForeignLabMode: cached.isForeignProviderLabMode,
+      );
+      _emitProfile(optimistic);
+    }
+
+    Future<Result<UserProfile, AppError>> sendPatch() =>
+        _dioClient.patch<UserProfile>(
+          '/api/v1/users/me',
+          data: payload,
+          parser: (data) => _parseOrThrow(
+            data,
+            (map) => UserProfile.fromJson(
+              map,
+              authProviderOverride: cached?.authProvider,
+              isForeignLabModeOverride: cached?.isForeignProviderLabMode,
+            ),
+          ),
+        );
+
+    var result = await sendPatch();
+    if (req.isGpsTrackingEnabled == true) {
+      if (result case Err(:final error)
+          when error.code == 'FZ152_GEOLOCATION_CONSENT_MISSING') {
+        final consentRes = await _dioClient.post<bool>(
+          '/api/v1/users/me/consents',
+          data: const <String, Object?>{
+            'policy_version': '1.0.0-2026',
+            'action': 'updated',
+            'consent_scope': <String, Object?>{
+              'personal_data_152fz': true,
+              'health_steps_sensor': true,
+              'background_geolocation': true,
+            },
+          },
+          parser: (_) => true,
+        );
+        if (consentRes.isOk) {
+          result = await sendPatch();
+        }
+      }
+    }
 
     switch (result) {
       case Ok(:final value):
@@ -103,17 +147,7 @@ final class ProfileRepositoryImpl(
         );
         return Ok(value);
       case Err(:final error):
-        if (_isOfflineError(error) && cached != null) {
-          final optimistic = cached.copyWith(
-            displayName: req.displayName,
-            avatarUrl: req.avatarUrl,
-            dailyStepGoal: req.dailyStepGoal,
-            dailyCo2GoalGrams: req.dailyCo2GoalGrams,
-            strideLengthCm: req.strideLengthCm,
-            gpsIntervalSeconds: req.gpsIntervalSeconds,
-            isGpsTrackingEnabled: req.isGpsTrackingEnabled,
-            isStatsVisibleToFriends: req.isStatsVisibleToFriends,
-          );
+        if (_isOfflineError(error) && optimistic != null) {
           await _profileDao.updateProfileAndEnqueueOutbox(
             optimisticProfile: optimistic,
             patchPayload: payload,
@@ -122,6 +156,14 @@ final class ProfileRepositoryImpl(
           _emitProfile(optimistic);
           unawaited(_outbox.flush());
           return Ok(optimistic);
+        }
+        if (cached != null) {
+          await _profileDao.upsertProfile(
+            cached,
+            authProvider: cached.authProvider,
+            isForeignLabMode: cached.isForeignProviderLabMode,
+          );
+          _emitProfile(cached);
         }
         return Err(error);
     }

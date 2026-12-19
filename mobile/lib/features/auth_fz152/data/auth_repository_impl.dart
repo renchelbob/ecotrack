@@ -283,21 +283,51 @@ final class AuthRepositoryImpl(
     final accessToken = await _tokenStore.getAccessToken();
     final refreshToken = await _tokenStore.getRefreshToken();
     final hasValidAccess = accessToken != null && accessToken.isNotEmpty;
+    String? detachedPushToken;
     if (hasValidAccess) {
-      await _pushProvider.unregisterCurrentToken();
-      if (refreshToken != null && refreshToken.length >= 32) {
-        await _dioClient.post<void>(
-          '/api/v1/auth/logout',
-          data: {'refresh_token': refreshToken},
-          parser: _ignoreResponse,
-        );
+      if (_pushProvider case final DetachedPushTokenUnregistrar detached) {
+        detachedPushToken = await detached
+            .takeRegisteredTokenForDetachedUnregister();
+      } else {
+        unawaited(_pushProvider.unregisterCurrentToken());
       }
     }
     await _clearLocalSession();
     if (!_sessionEndedController.isClosed) {
       _sessionEndedController.add(null);
     }
+    if (hasValidAccess) {
+      unawaited(
+        _revokeRemoteSessionInBackground(
+          accessToken: accessToken,
+          refreshToken: refreshToken,
+          pushToken: detachedPushToken,
+        ),
+      );
+    }
     return const Ok(null);
+  }
+
+  Future<void> _revokeRemoteSessionInBackground({
+    required String accessToken,
+    String? refreshToken,
+    String? pushToken,
+  }) async {
+    if (pushToken != null && pushToken.length >= 8) {
+      await _dioClient.sendDetachedWithToken(
+        method: 'DELETE',
+        path: '/api/v1/push/tokens/${Uri.encodeComponent(pushToken)}',
+        accessToken: accessToken,
+      );
+    }
+    if (refreshToken != null && refreshToken.length >= 32) {
+      await _dioClient.sendDetachedWithToken(
+        method: 'POST',
+        path: '/api/v1/auth/logout',
+        accessToken: accessToken,
+        data: <String, Object?>{'refresh_token': refreshToken},
+      );
+    }
   }
 
   @override
@@ -324,10 +354,6 @@ final class AuthRepositoryImpl(
       await prefs.setBool(_onboardingSeenKey, true);
     }
     await _profileRepo.clearAllLocalUserData();
-  }
-
-  static void _ignoreResponse(Object? _) {
-    return;
   }
 
   Future<void> _registerPushTokenBestEffort(String deviceId) async {

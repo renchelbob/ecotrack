@@ -191,7 +191,7 @@ final class const _EmissionsOverviewCard({
                           const SizedBox(height: 4),
                           Text(
                             EcoFormatters.formatCo2Grams(
-                              emissions.periodTotalCo2SavedGrams,
+                              _emissionsTotalCo2Grams(emissions),
                             ),
                             style: EcoTypography.headline,
                           ),
@@ -347,13 +347,7 @@ final class const _StackedEmissionsBarChart({
     return EcoFormatters.formatRuDateShort(bucket.startDate);
   }
 
-  static String _todayLocalIso() {
-    final now = DateTime.now();
-    final y = now.year.toString().padLeft(4, '0');
-    final m = now.month.toString().padLeft(2, '0');
-    final d = now.day.toString().padLeft(2, '0');
-    return '$y-$m-$d';
-  }
+  static String _todayLocalIso() => _formatIsoDate(DateTime.now());
 }
 
 final class const _HistoryPreviewCard({
@@ -424,13 +418,10 @@ final class const _ActivityRowTile({required final DailyActivitySummary item})
     extends StatelessWidget {
   bool get _isEditable {
     final now = DateTime.now();
-    final today = _fmt(now);
-    final yesterday = _fmt(now.subtract(const Duration(days: 1)));
+    final today = _formatIsoDate(now);
+    final yesterday = _formatIsoDate(now.subtract(const Duration(days: 1)));
     return item.activityDate == today || item.activityDate == yesterday;
   }
-
-  static String _fmt(DateTime dt) =>
-      '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
 
   @override
   Widget build(BuildContext context) {
@@ -513,117 +504,193 @@ final class const _EquivalentsBentoGrid({
   @override
   Widget build(BuildContext context) {
     final stage = EcoStageTheme.stageOf(context);
-    return Column(
-      crossAxisAlignment: .stretch,
-      children: [
-        _EquivalentCardTile(
-          title: 'Лес',
-          metricText:
-              '${EcoFormatters.formatDecimal(metrics.treesPlantedEquivalent, decimals: 2)} дерева',
-          subtitle: 'Поглощают столько же CO₂ в год',
-          icon: PhosphorIconsRegular.tree,
-          stage: stage,
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: EcoColors.surfacePrimary,
+        borderRadius: .all(.circular(16)),
+        border: .fromBorderSide(BorderSide(color: EcoColors.borderHairline)),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
           onTap: () => context.push('/stats/equivalents/forest'),
-        ),
-        const SizedBox(height: 10),
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: .stretch,
-            children: [
-              Expanded(
-                child: _EquivalentCardTile(
-                  title: 'Бензин и авто',
-                  metricText:
-                      '${EcoFormatters.formatDecimal(metrics.carKmAvoided)}${EcoFormatters.nbsp}км на авто',
-                  subtitle:
-                      'Не сожжено ${EcoFormatters.formatDecimal(metrics.gasolineLitersSaved, decimals: 2)}${EcoFormatters.nbsp}л топлива',
-                  icon: PhosphorIconsRegular.gasPump,
-                  stage: stage,
-                  onTap: () => context.push('/stats/equivalents/gasoline'),
+          borderRadius: const .all(.circular(16)),
+          child: Padding(
+            padding: const .all(16),
+            child: Column(
+              crossAxisAlignment: .stretch,
+              children: [
+                const Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Эко-эквивалент',
+                        style: EcoTypography.sectionTitle,
+                      ),
+                    ),
+                    Icon(
+                      PhosphorIconsRegular.caretRight,
+                      size: 18,
+                      color: EcoColors.inkSecondary,
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _EquivalentCardTile(
-                  title: 'Воздух и энергия',
-                  metricText:
-                      '${EcoFormatters.formatInt(metrics.smartphoneChargesEquivalent)} зарядок',
-                  subtitle:
-                      'Или ${EcoFormatters.formatInt(metrics.ledBulbHoursEquivalent)}${EcoFormatters.nbsp}ч LED',
-                  icon: PhosphorIconsRegular.wind,
-                  stage: stage,
-                  onTap: () => context.push('/stats/equivalents/air'),
+                const SizedBox(height: 12),
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: .stretch,
+                    children: [
+                      Expanded(
+                        child: _ForestEquivalentTile(
+                          metrics: metrics,
+                          stage: stage,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: .stretch,
+                          children: [
+                            Expanded(
+                              child: _CompactEquivalentTile(
+                                title: 'Бензин',
+                                metricText:
+                                    '${EcoFormatters.formatDecimal(metrics.gasolineLitersSaved, decimals: 2)}${EcoFormatters.nbsp}л',
+                                subtitle:
+                                    '${EcoFormatters.formatDecimal(metrics.carKmAvoided)}${EcoFormatters.nbsp}км на авто',
+                                icon: PhosphorIconsRegular.gasPump,
+                                stage: stage,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Expanded(
+                              child: _CompactEquivalentTile(
+                                title: 'Воздух',
+                                metricText:
+                                    '${EcoFormatters.formatDecimal(metrics.cleanAirCubicMeters)}${EcoFormatters.nbsp}м³',
+                                subtitle:
+                                    '${EcoFormatters.formatInt(metrics.smartphoneChargesEquivalent)} зарядок',
+                                icon: PhosphorIconsRegular.wind,
+                                stage: stage,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
-      ],
+      ),
     );
   }
 }
 
-final class const _EquivalentCardTile({
+final class const _ForestEquivalentTile({
+  required final EcoEquivalentsMetrics metrics,
+  required final EcoStage stage,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: stage.softTint,
+      borderRadius: const .all(.circular(12)),
+    ),
+    child: ClipRRect(
+      borderRadius: const .all(.circular(12)),
+      child: Stack(
+        children: [
+          Positioned(
+            right: -10,
+            bottom: -10,
+            child: Icon(
+              PhosphorIconsRegular.tree,
+              size: 78,
+              color: stage.primary.withValues(alpha: 0.14),
+            ),
+          ),
+          Padding(
+            padding: const .all(12),
+            child: Column(
+              crossAxisAlignment: .start,
+              mainAxisSize: .min,
+              children: [
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 26,
+                      height: 26,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: EcoColors.surfacePrimary.withValues(
+                            alpha: 0.85,
+                          ),
+                          borderRadius: const .all(.circular(7)),
+                        ),
+                        child: Icon(
+                          PhosphorIconsRegular.tree,
+                          size: 15,
+                          color: stage.primary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 7),
+                    const Text('Лес', style: EcoTypography.bodyStrong),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  '${EcoFormatters.formatDecimal(metrics.treesPlantedEquivalent, decimals: 2)} дерева',
+                  style: EcoTypography.sectionTitle,
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Поглощают столько же CO₂ в год',
+                  style: EcoTypography.caption,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+final class const _CompactEquivalentTile({
   required final String title,
   required final String metricText,
   required final String subtitle,
   required final IconData icon,
   required final EcoStage stage,
-  required final VoidCallback onTap,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: const BoxDecoration(
-      color: EcoColors.surfacePrimary,
-      borderRadius: .all(.circular(16)),
-      border: .fromBorderSide(BorderSide(color: EcoColors.borderHairline)),
+      color: EcoColors.surfaceMuted,
+      borderRadius: .all(.circular(12)),
     ),
-    child: Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: const .all(.circular(16)),
-        child: Padding(
-          padding: const .all(14),
-          child: Column(
-            crossAxisAlignment: .start,
+    child: Padding(
+      padding: const .all(12),
+      child: Column(
+        crossAxisAlignment: .start,
+        mainAxisSize: .min,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  SizedBox(
-                    width: 30,
-                    height: 30,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: stage.softTint,
-                        borderRadius: const .all(.circular(8)),
-                      ),
-                      child: Icon(icon, size: 17, color: stage.primary),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: .ellipsis,
-                      style: EcoTypography.bodyStrong,
-                    ),
-                  ),
-                  const Icon(
-                    PhosphorIconsRegular.caretRight,
-                    size: 16,
-                    color: EcoColors.inkTertiary,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text(metricText, style: EcoTypography.sectionTitle),
-              const SizedBox(height: 3),
-              Text(subtitle, style: EcoTypography.caption),
+              Icon(icon, size: 16, color: stage.primary),
+              const SizedBox(width: 6),
+              Text(title, style: EcoTypography.bodyStrong),
             ],
           ),
-        ),
+          const SizedBox(height: 6),
+          Text(metricText, style: EcoTypography.sectionTitle),
+          const SizedBox(height: 2),
+          Text(subtitle, style: EcoTypography.caption),
+        ],
       ),
     ),
   );
@@ -918,11 +985,10 @@ final class const _EmissionsDrilldownBody({required final StatsLoaded loaded})
   Widget build(BuildContext context) {
     final cubit = context.read<StatsCubit>();
     final buckets = loaded.emissions.buckets;
+    final totalCo2Grams = _emissionsTotalCo2Grams(loaded.emissions);
     final averageGrams = buckets.isEmpty
         ? 0
-        : (buckets.fold<int>(0, (sum, b) => sum + b.totalCo2SavedGrams) /
-                  buckets.length)
-              .round();
+        : (totalCo2Grams / buckets.length).round();
     final dateRangeText = buckets.isEmpty
         ? null
         : EcoFormatters.formatRuDateRange(
@@ -931,7 +997,7 @@ final class const _EmissionsDrilldownBody({required final StatsLoaded loaded})
           );
 
     return ListView(
-      padding: const .fromLTRB(16, 12, 16, 24),
+      padding: const .fromLTRB(16, 8, 16, 16),
       children: [
         EcoSegmentedControl<String>(
           options: const [
@@ -941,11 +1007,6 @@ final class const _EmissionsDrilldownBody({required final StatsLoaded loaded})
           ],
           selected: loaded.selectedPeriod,
           onChanged: (code) => unawaited(cubit.changePeriod(code)),
-        ),
-        const SizedBox(height: 16),
-        Text(
-          'Итого: ${EcoFormatters.formatCo2Grams(loaded.emissions.periodTotalCo2SavedGrams)} · ${EcoFormatters.formatStepsLabel(loaded.emissions.periodTotalSteps)}',
-          style: EcoTypography.sectionTitle,
         ),
         const SizedBox(height: 12),
         DecoratedBox(
@@ -957,23 +1018,39 @@ final class const _EmissionsDrilldownBody({required final StatsLoaded loaded})
             ),
           ),
           child: Padding(
-            padding: const .all(16),
+            padding: const .fromLTRB(14, 12, 14, 12),
             child: Column(
               crossAxisAlignment: .start,
               children: [
-                if (dateRangeText != null) ...[
-                  Text(dateRangeText, style: EcoTypography.caption),
-                  const SizedBox(height: 8),
-                ],
+                Row(
+                  crossAxisAlignment: .start,
+                  children: [
+                    if (dateRangeText != null) ...[
+                      Text(dateRangeText, style: EcoTypography.caption),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: Text(
+                        'Итого: ${EcoFormatters.formatCo2Grams(totalCo2Grams)} · ${EcoFormatters.formatStepsLabel(loaded.emissions.periodTotalSteps)}',
+                        textAlign: dateRangeText != null ? .end : .start,
+                        style: EcoTypography.caption.copyWith(
+                          color: EcoColors.inkPrimary,
+                          fontWeight: .w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
                 const Text('Среднее за период', style: EcoTypography.caption),
                 const SizedBox(height: 2),
                 Text(
                   EcoFormatters.formatCo2Grams(averageGrams),
                   style: EcoTypography.displayHero,
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 10),
                 SizedBox(
-                  height: 210,
+                  height: 172,
                   child: _StackedEmissionsBarChart(
                     buckets: buckets,
                     interactive: true,
@@ -985,11 +1062,6 @@ final class const _EmissionsDrilldownBody({required final StatsLoaded loaded})
           ),
         ),
         if (loaded.emissions.transportShares.isNotEmpty) ...[
-          const SizedBox(height: 20),
-          const Text(
-            'Доли замещённого транспорта',
-            style: EcoTypography.sectionTitle,
-          ),
           const SizedBox(height: 12),
           _TransportSharesDonutSection(
             shares: loaded.emissions.transportShares,
@@ -1029,61 +1101,127 @@ final class const _TransportSharesDonutSection({
   @override
   Widget build(BuildContext context) {
     final stage = EcoStageTheme.stageOf(context);
-    return Column(
-      children: [
-        SizedBox(
-          height: 196,
-          child: PieChart(
-            PieChartData(
-              centerSpaceRadius: 40,
-              sectionsSpace: 2,
-              sections: [
-                for (var i = 0; i < shares.length; i++)
-                  PieChartSectionData(
-                    value: math.max(1.0, shares[i].percentage),
-                    title: '${shares[i].percentage.round()}%',
-                    radius: 52,
-                    color: _colorForMode(shares[i].modeCode, stage, i),
-                    titleStyle: EcoTypography.micro.copyWith(
-                      color: EcoColors.surfacePrimary,
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: EcoColors.surfacePrimary,
+        borderRadius: .all(.circular(16)),
+        border: .fromBorderSide(BorderSide(color: EcoColors.borderHairline)),
+      ),
+      child: Padding(
+        padding: const .all(14),
+        child: Column(
+          crossAxisAlignment: .start,
+          children: [
+            const Text(
+              'Доли замещённого транспорта',
+              style: EcoTypography.sectionTitle,
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                SizedBox(
+                  width: 128,
+                  height: 128,
+                  child: PieChart(
+                    PieChartData(
+                      centerSpaceRadius: 28,
+                      sectionsSpace: 2,
+                      sections: [
+                        for (var i = 0; i < shares.length; i++)
+                          PieChartSectionData(
+                            value: math.max(1.0, shares[i].percentage),
+                            title: shares[i].percentage >= 12
+                                ? '${shares[i].percentage.round()}%'
+                                : '',
+                            radius: 32,
+                            color: _colorForMode(shares[i].modeCode, stage, i),
+                            titleStyle: EcoTypography.micro.copyWith(
+                              color: EcoColors.surfacePrimary,
+                              fontWeight: .w600,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: .stretch,
+                    mainAxisSize: .min,
+                    children: [
+                      for (var i = 0; i < shares.length; i++) ...[
+                        if (i > 0) const SizedBox(height: 10),
+                        Row(
+                          crossAxisAlignment: .start,
+                          children: [
+                            Padding(
+                              padding: const .only(top: 4),
+                              child: SizedBox(
+                                width: 10,
+                                height: 10,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: _colorForMode(
+                                      shares[i].modeCode,
+                                      stage,
+                                      i,
+                                    ),
+                                    shape: .circle,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: .start,
+                                children: [
+                                  Row(
+                                    crossAxisAlignment: .start,
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          shares[i].labelRu,
+                                          maxLines: 2,
+                                          overflow: .ellipsis,
+                                          style: EcoTypography.caption.copyWith(
+                                            color: EcoColors.inkPrimary,
+                                            fontWeight: .w500,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        '${shares[i].percentage.round()}%',
+                                        style: EcoTypography.caption.copyWith(
+                                          color: EcoColors.inkPrimary,
+                                          fontWeight: .w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    EcoFormatters.formatCo2GramsShort(
+                                      shares[i].co2SavedGrams,
+                                    ),
+                                    style: EcoTypography.micro,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ],
             ),
-          ),
-        ),
-        const SizedBox(height: 14),
-        EcoGroupedSection(
-          children: [
-            for (var i = 0; i < shares.length; i++)
-              Padding(
-                padding: const .symmetric(horizontal: 16, vertical: 12),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 12,
-                      height: 12,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: _colorForMode(shares[i].modeCode, stage, i),
-                          shape: .circle,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(shares[i].labelRu, style: EcoTypography.body),
-                    ),
-                    Text(
-                      '${EcoFormatters.formatCo2GramsShort(shares[i].co2SavedGrams)} (${shares[i].percentage.round()}%)',
-                      style: EcoTypography.bodyStrong,
-                    ),
-                  ],
-                ),
-              ),
           ],
         ),
-      ],
+      ),
     );
   }
 }
@@ -1303,7 +1441,7 @@ final class const _BucketHistoryList({
 }
 
 final class const EquivalentsDrilldownScreen({
-  required final String kind,
+  final String kind = 'forest',
   super.key,
 }) extends StatefulWidget {
   @override
@@ -1368,8 +1506,10 @@ final class _EquivalentsDrilldownScreenState()
                         metrics: _showCurrentWeek
                             ? state.equivalents.currentWeek
                             : state.equivalents.lifetime,
+                        totalCo2SavedGrams: _showCurrentWeek
+                            ? _currentWeekCo2Grams(state)
+                            : state.equivalents.lifetime.totalCo2SavedGrams,
                         isCurrentWeek: _showCurrentWeek,
-                        highlightedKind: widget.kind,
                         weekRangeLabel: _currentWeekRangeLabel(),
                       ),
                     ),
@@ -1387,27 +1527,24 @@ final class _EquivalentsDrilldownScreenState()
     final now = DateTime.now();
     final start = now.subtract(Duration(days: now.weekday - 1));
     final end = start.add(const Duration(days: 6));
-    String iso(DateTime d) =>
-        '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-    return EcoFormatters.formatRuDateRange(iso(start), iso(end), now: now);
+    return EcoFormatters.formatRuDateRange(
+      _formatIsoDate(start),
+      _formatIsoDate(end),
+      now: now,
+    );
   }
 }
 
 final class const _EquivalentsMetricsView({
   required final EcoEquivalentsMetrics metrics,
+  required final int totalCo2SavedGrams,
   required final bool isCurrentWeek,
-  required final String highlightedKind,
   required final String weekRangeLabel,
   super.key,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final stage = EcoStageTheme.stageOf(context);
-    final highlightForest = highlightedKind == 'forest';
-    final highlightFuel =
-        highlightedKind == 'gasoline' || highlightedKind == 'fuel';
-    final highlightAir = highlightedKind == 'air';
-
     return ListView(
       padding: const .fromLTRB(16, 8, 16, 24),
       children: [
@@ -1432,7 +1569,7 @@ final class const _EquivalentsMetricsView({
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  EcoFormatters.formatCo2Grams(metrics.totalCo2SavedGrams),
+                  EcoFormatters.formatCo2Grams(totalCo2SavedGrams),
                   style: EcoTypography.displayHero.copyWith(
                     color: EcoColors.inkPrimary,
                   ),
@@ -1456,35 +1593,30 @@ final class const _EquivalentsMetricsView({
                 metrics.treesPlantedEquivalent,
                 decimals: 2,
               ),
-              highlighted: highlightForest,
             ),
             _EquivalentDetailRow(
               icon: PhosphorIconsRegular.plant,
               label: 'Площадь зелёных насаждений',
               value:
                   '${EcoFormatters.formatDecimal(metrics.forestAreaSqm)}${EcoFormatters.nbsp}м²',
-              highlighted: highlightForest,
             ),
             _EquivalentDetailRow(
               icon: PhosphorIconsRegular.gasPump,
               label: 'Не сожжено бензина',
               value:
                   '${EcoFormatters.formatDecimal(metrics.gasolineLitersSaved, decimals: 2)}${EcoFormatters.nbsp}л',
-              highlighted: highlightFuel,
             ),
             _EquivalentDetailRow(
               icon: PhosphorIconsRegular.car,
               label: 'Пройдено вместо автомобиля',
               value:
                   '${EcoFormatters.formatDecimal(metrics.carKmAvoided)}${EcoFormatters.nbsp}км',
-              highlighted: highlightFuel,
             ),
             _EquivalentDetailRow(
               icon: PhosphorIconsRegular.currencyRub,
               label: 'Экономия на топливе',
               value:
                   '${EcoFormatters.formatInt(metrics.fuelRubSaved)}${EcoFormatters.nbsp}₽',
-              highlighted: highlightFuel,
             ),
             _EquivalentDetailRow(
               icon: PhosphorIconsRegular.batteryCharging,
@@ -1492,21 +1624,18 @@ final class const _EquivalentsMetricsView({
               value: EcoFormatters.formatInt(
                 metrics.smartphoneChargesEquivalent,
               ),
-              highlighted: highlightAir,
             ),
             _EquivalentDetailRow(
               icon: PhosphorIconsRegular.lightbulb,
               label: 'Часов работы LED-лампы',
               value:
                   '${EcoFormatters.formatInt(metrics.ledBulbHoursEquivalent)}${EcoFormatters.nbsp}ч',
-              highlighted: highlightAir,
             ),
             _EquivalentDetailRow(
               icon: PhosphorIconsRegular.wind,
               label: 'Объём очищенного воздуха',
               value:
                   '${EcoFormatters.formatDecimal(metrics.cleanAirCubicMeters)}${EcoFormatters.nbsp}м³',
-              highlighted: highlightAir,
             ),
             _EquivalentDetailRow(
               icon: PhosphorIconsRegular.recycle,
@@ -1514,7 +1643,6 @@ final class const _EquivalentsMetricsView({
               value: EcoFormatters.formatInt(
                 metrics.plasticBottlesRecycledEquivalent,
               ),
-              highlighted: false,
             ),
           ],
         ),
@@ -1527,38 +1655,25 @@ final class const _EquivalentDetailRow({
   required final IconData icon,
   required final String label,
   required final String value,
-  required final bool highlighted,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) {
-    final stage = EcoStageTheme.stageOf(context);
-    return ColoredBox(
-      color: highlighted
-          ? stage.softTint.withValues(alpha: 0.55)
-          : EcoColors.surfacePrimary,
-      child: Padding(
-        padding: const .symmetric(horizontal: 16, vertical: 14),
-        child: Row(
-          children: [
-            Icon(
-              icon,
-              size: 18,
-              color: highlighted ? stage.primary : EcoColors.inkSecondary,
-            ),
-            const SizedBox(width: 12),
-            Expanded(child: Text(label, style: EcoTypography.body)),
-            const SizedBox(width: 12),
-            Text(
-              value,
-              style: EcoTypography.sectionTitle.copyWith(
-                color: highlighted ? stage.primary : EcoColors.inkPrimary,
-              ),
-            ),
-          ],
+  Widget build(BuildContext context) => Padding(
+    padding: const .symmetric(horizontal: 16, vertical: 14),
+    child: Row(
+      children: [
+        Icon(icon, size: 18, color: EcoColors.inkSecondary),
+        const SizedBox(width: 12),
+        Expanded(child: Text(label, style: EcoTypography.body)),
+        const SizedBox(width: 12),
+        Text(
+          value,
+          style: EcoTypography.sectionTitle.copyWith(
+            color: EcoColors.inkPrimary,
+          ),
         ),
-      ),
-    );
-  }
+      ],
+    ),
+  );
 }
 
 final class const _LeaderboardAvatar({
@@ -1604,6 +1719,38 @@ final class const _LeaderboardAvatar({
       ),
     );
   }
+}
+
+String _formatIsoDate(DateTime dt) =>
+    '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+
+int _emissionsTotalCo2Grams(EmissionsStatisticsResponse emissions) {
+  if (emissions.buckets.isEmpty) {
+    return emissions.periodTotalCo2SavedGrams;
+  }
+  return emissions.buckets.fold<int>(0, (sum, b) => sum + b.totalCo2SavedGrams);
+}
+
+int _currentWeekCo2Grams(StatsLoaded state) {
+  final buckets = state.overview7DayEmissions.buckets;
+  if (buckets.isEmpty) {
+    return state.equivalents.currentWeek.totalCo2SavedGrams;
+  }
+  final now = DateTime.now();
+  final start = now.subtract(Duration(days: now.weekday - 1));
+  final end = start.add(const Duration(days: 6));
+  final startIso = _formatIsoDate(start);
+  final endIso = _formatIsoDate(end);
+  final weekBuckets = [
+    for (final b in buckets)
+      if (b.startDate.compareTo(startIso) >= 0 &&
+          b.startDate.compareTo(endIso) <= 0)
+        b,
+  ];
+  if (weekBuckets.isEmpty) {
+    return state.equivalents.currentWeek.totalCo2SavedGrams;
+  }
+  return weekBuckets.fold<int>(0, (sum, b) => sum + b.totalCo2SavedGrams);
 }
 
 String? _historyDateRangeText(StatsLoaded state) {

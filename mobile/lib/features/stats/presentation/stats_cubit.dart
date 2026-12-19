@@ -209,7 +209,7 @@ final class StatsCubit(
     final equivalentsFuture = _statsRepo.getEcoEquivalents();
     final leaderboardFuture = _statsRepo.getWeeklyLeaderboard();
     final sharedForestFuture = _statsRepo.getCurrentSharedForest();
-    final friendsOverviewFuture = _friendsRepo.getFriendsOverview();
+    unawaited(_friendsRepo.getFriendsOverview());
 
     final emissionsRes = await emissionsFuture;
     final overviewRes = overviewFuture != null ? await overviewFuture : null;
@@ -217,7 +217,6 @@ final class StatsCubit(
     final equivalentsRes = await equivalentsFuture;
     final leaderboardRes = await leaderboardFuture;
     final sharedForestRes = await sharedForestFuture;
-    await friendsOverviewFuture;
 
     if (isClosed) {
       return;

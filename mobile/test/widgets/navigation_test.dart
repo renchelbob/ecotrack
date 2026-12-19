@@ -485,31 +485,25 @@ void main() {
         );
         await tester.pump();
 
-        expect(find.textContaining('152-ФЗ'), findsOneWidget);
-        expect(find.text('Войти через Яндекс ID'), findsOneWidget);
+        expect(find.textContaining('персональных данных'), findsOneWidget);
+        expect(find.text('Войти через Яндекс ID'), findsNothing);
         expect(find.text('Войти через VK ID'), findsOneWidget);
         expect(find.text('Войти через Google'), findsOneWidget);
 
         final checkboxFinder = find.byType(Checkbox);
         expect(tester.widget<Checkbox>(checkboxFinder).value, isFalse);
 
-        final yandexBtnFinder = find.widgetWithText(
+        final vkBtnFinder = find.widgetWithText(
           OutlinedButton,
-          'Войти через Яндекс ID',
+          'Войти через VK ID',
         );
-        expect(
-          tester.widget<OutlinedButton>(yandexBtnFinder).onPressed,
-          isNull,
-        );
+        expect(tester.widget<OutlinedButton>(vkBtnFinder).onPressed, isNull);
 
         await tester.ensureVisible(checkboxFinder);
         await tester.pump();
         await tester.tap(checkboxFinder);
         await tester.pump();
-        expect(
-          tester.widget<OutlinedButton>(yandexBtnFinder).onPressed,
-          isNotNull,
-        );
+        expect(tester.widget<OutlinedButton>(vkBtnFinder).onPressed, isNotNull);
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.runAsync(authBloc.close);

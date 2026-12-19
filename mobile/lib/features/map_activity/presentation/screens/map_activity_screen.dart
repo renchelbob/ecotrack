@@ -421,6 +421,7 @@ final class _MapActivityScreenState() extends State<MapActivityScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: EcoColors.surfacePrimary,
+      clipBehavior: .antiAlias,
       shape: const RoundedRectangleBorder(
         borderRadius: .vertical(top: .circular(28)),
       ),
@@ -446,7 +447,7 @@ final class _MapActivityScreenState() extends State<MapActivityScreen> {
 
   Future<void> _openGpsIntervalPicker(MapActivityReady ready) async {
     final bloc = context.read<MapActivityBloc>();
-    const options = [5, 15, 30, 60];
+    const options = [30, 60, 180, 300];
     final stage = EcoStageTheme.stageOf(context);
     await showModalBottomSheet<void>(
       context: context,
@@ -472,7 +473,7 @@ final class _MapActivityScreenState() extends State<MapActivityScreen> {
                 children: options
                     .map(
                       (sec) => EcoFilterChip(
-                        label: '$sec\u00A0с',
+                        label: MapActivityBloc.formatGpsInterval(sec),
                         selected: ready.routeView.gpsIntervalSeconds == sec,
                         selectedColor: stage.primary,
                         onTap: () {
@@ -505,6 +506,7 @@ final class _MapActivityScreenState() extends State<MapActivityScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: EcoColors.surfacePrimary,
+      clipBehavior: .antiAlias,
       shape: const RoundedRectangleBorder(
         borderRadius: .vertical(top: .circular(28)),
       ),
@@ -1485,7 +1487,7 @@ final class const _RoutesSubHeaderControls({
             Semantics(
               button: true,
               label: routeView.isGpsEnabled
-                  ? 'Запись GPS включена, интервал ${routeView.gpsIntervalSeconds} секунд'
+                  ? 'Запись GPS включена, интервал ${MapActivityBloc.formatGpsInterval(routeView.gpsIntervalSeconds)}'
                   : 'Запись GPS выключена, нажать для включения',
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 48),
@@ -1530,7 +1532,7 @@ final class const _RoutesSubHeaderControls({
                               const SizedBox(width: 6),
                               Text(
                                 routeView.isGpsEnabled
-                                    ? 'GPS (${routeView.gpsIntervalSeconds}\u00A0с)'
+                                    ? 'GPS (${MapActivityBloc.formatGpsInterval(routeView.gpsIntervalSeconds)})'
                                     : 'GPS выкл.',
                                 style: EcoTypography.caption.copyWith(
                                   color: EcoColors.inkPrimary,
@@ -1906,28 +1908,52 @@ final class _TransportAllocationBottomSheetState()
     );
     final autoFallbackCo2 = Co2Math.computeAutoDefaultCo2Grams(distM);
     final deltaCo2 = exactCo2 - autoFallbackCo2;
+    final rateGPerKm = (_rateForMode(_selectedMode) * 1000.0).round();
+    final deltaLabel = deltaCo2 >= 0
+        ? '+${EcoFormatters.formatCo2GramsShort(deltaCo2)}'
+        : EcoFormatters.formatCo2GramsShort(deltaCo2);
     final bloc = context.read<MapActivityBloc>();
     final existing = widget.existingAllocation;
 
     final stage = EcoStageTheme.stageOf(context);
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const .fromLTRB(20, 16, 20, 24),
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.44,
+      minChildSize: 0.32,
+      maxChildSize: 0.78,
+      snap: true,
+      snapSizes: const [0.44],
+      builder: (sheetContext, scrollController) => SingleChildScrollView(
+        controller: scrollController,
+        padding: EdgeInsets.fromLTRB(
+          20,
+          10,
+          20,
+          MediaQuery.paddingOf(sheetContext).bottom + 96,
+        ),
         child: Column(
           mainAxisSize: .min,
           crossAxisAlignment: .stretch,
           children: [
+            const Center(
+              child: SizedBox(
+                width: 36,
+                height: 4,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: EcoColors.borderMuted,
+                    borderRadius: .all(.circular(999)),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
             Text(
               'Участок маршрута: ${EcoFormatters.formatDistanceMeters(distM)} (${EcoFormatters.formatStepsLabel(steps)})',
               style: EcoTypography.titleMedium,
             ),
-            const SizedBox(height: 6),
-            const Text(
-              'Укажите, вместо какого транспорта вы прошли пешком:',
-              style: EcoTypography.bodyMedium,
-            ),
             if (pts.length > 2) ...[
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               Text(
                 'Границы участка: точки ${EcoFormatters.formatInt(start)} – ${EcoFormatters.formatInt(end)}',
                 style: EcoTypography.labelSmall,
@@ -1956,122 +1982,152 @@ final class _TransportAllocationBottomSheetState()
                 ),
               ),
             ],
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                _TransportChipItem(
-                  label: 'Автобус (82 г/км)',
-                  selected: _selectedMode == .bus,
-                  selectedColor: EcoColors.transportBus,
-                  onSelected: () => setState(() {
-                    _showCarPresets = false;
-                    _selectedMode = .bus;
-                  }),
-                ),
-                _TransportChipItem(
-                  label: 'Метро (28 г/км)',
-                  selected: _selectedMode == .metro,
-                  selectedColor: EcoColors.transportRail,
-                  onSelected: () => setState(() {
-                    _showCarPresets = false;
-                    _selectedMode = .metro;
-                  }),
-                ),
-                _TransportChipItem(
-                  label: 'Трамвай (35 г/км)',
-                  selected: _selectedMode == .tram,
-                  selectedColor: EcoColors.transportRail,
-                  onSelected: () => setState(() {
-                    _showCarPresets = false;
-                    _selectedMode = .tram;
-                  }),
-                ),
-                _TransportChipItem(
-                  label: 'Мой авто (${widget.userCarGPerKm.round()} г/км)',
-                  selected: _selectedMode == .personalCar,
-                  selectedColor: EcoColors.transportPersonalCar,
-                  onSelected: () => setState(() {
-                    _showCarPresets = false;
-                    _selectedMode = .personalCar;
-                  }),
-                ),
-                EcoFilterChip(
-                  label: 'Авто (средний)',
-                  selected: _showCarPresets,
-                  selectedColor: EcoColors.transportAverageCar,
-                  onTap: () => setState(() {
-                    _showCarPresets = !_showCarPresets;
-                    if (_showCarPresets) _selectedMode = .carSedan;
-                  }),
-                ),
-              ],
-            ),
-            if (_showCarPresets) ...[
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: .horizontal,
+              child: Row(
                 children: [
                   _TransportChipItem(
-                    label: 'Компакт (145 г/км)',
-                    selected: _selectedMode == .carCompact,
-                    selectedColor: EcoColors.transportAverageCar,
-                    onSelected: () =>
-                        setState(() => _selectedMode = .carCompact),
+                    label: 'Автобус',
+                    selected: _selectedMode == .bus,
+                    selectedColor: EcoColors.transportBus,
+                    onSelected: () => setState(() {
+                      _showCarPresets = false;
+                      _selectedMode = .bus;
+                    }),
                   ),
+                  const SizedBox(width: 8),
                   _TransportChipItem(
-                    label: 'Седан (192 г/км)',
-                    selected: _selectedMode == .carSedan,
-                    selectedColor: EcoColors.transportAverageCar,
-                    onSelected: () => setState(() => _selectedMode = .carSedan),
+                    label: 'Метро',
+                    selected: _selectedMode == .metro,
+                    selectedColor: EcoColors.transportRail,
+                    onSelected: () => setState(() {
+                      _showCarPresets = false;
+                      _selectedMode = .metro;
+                    }),
                   ),
+                  const SizedBox(width: 8),
                   _TransportChipItem(
-                    label: 'Кроссовер (255 г/км)',
-                    selected: _selectedMode == .carSuv,
-                    selectedColor: EcoColors.transportAverageCar,
-                    onSelected: () => setState(() => _selectedMode = .carSuv),
+                    label: 'Трамвай',
+                    selected: _selectedMode == .tram,
+                    selectedColor: EcoColors.transportRail,
+                    onSelected: () => setState(() {
+                      _showCarPresets = false;
+                      _selectedMode = .tram;
+                    }),
                   ),
+                  const SizedBox(width: 8),
                   _TransportChipItem(
-                    label: 'Электро (58 г/км)',
-                    selected: _selectedMode == .carEv,
-                    selectedColor: EcoColors.transportEvBike,
-                    onSelected: () => setState(() => _selectedMode = .carEv),
+                    label: 'Мой авто',
+                    selected: _selectedMode == .personalCar,
+                    selectedColor: EcoColors.transportPersonalCar,
+                    onSelected: () => setState(() {
+                      _showCarPresets = false;
+                      _selectedMode = .personalCar;
+                    }),
+                  ),
+                  const SizedBox(width: 8),
+                  EcoFilterChip(
+                    label: 'Авто',
+                    selected: _showCarPresets,
+                    selectedColor: EcoColors.transportAverageCar,
+                    onTap: () => setState(() {
+                      _showCarPresets = !_showCarPresets;
+                      if (_showCarPresets) _selectedMode = .carSedan;
+                    }),
                   ),
                 ],
               ),
+            ),
+            if (_showCarPresets) ...[
+              const SizedBox(height: 6),
+              SingleChildScrollView(
+                scrollDirection: .horizontal,
+                child: Row(
+                  children: [
+                    _TransportChipItem(
+                      label: 'Компакт',
+                      selected: _selectedMode == .carCompact,
+                      selectedColor: EcoColors.transportAverageCar,
+                      onSelected: () =>
+                          setState(() => _selectedMode = .carCompact),
+                    ),
+                    const SizedBox(width: 8),
+                    _TransportChipItem(
+                      label: 'Седан',
+                      selected: _selectedMode == .carSedan,
+                      selectedColor: EcoColors.transportAverageCar,
+                      onSelected: () =>
+                          setState(() => _selectedMode = .carSedan),
+                    ),
+                    const SizedBox(width: 8),
+                    _TransportChipItem(
+                      label: 'Кроссовер',
+                      selected: _selectedMode == .carSuv,
+                      selectedColor: EcoColors.transportAverageCar,
+                      onSelected: () => setState(() => _selectedMode = .carSuv),
+                    ),
+                    const SizedBox(width: 8),
+                    _TransportChipItem(
+                      label: 'Электро',
+                      selected: _selectedMode == .carEv,
+                      selectedColor: EcoColors.transportEvBike,
+                      onSelected: () => setState(() => _selectedMode = .carEv),
+                    ),
+                  ],
+                ),
+              ),
             ],
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             DecoratedBox(
               decoration: BoxDecoration(
                 color: stage.softTint,
-                borderRadius: const .all(.circular(16)),
+                borderRadius: const .all(.circular(12)),
                 border: const .fromBorderSide(
                   BorderSide(color: EcoColors.borderHairline),
                 ),
               ),
               child: Padding(
-                padding: const .all(14),
-                child: Column(
-                  crossAxisAlignment: .start,
+                padding: const .symmetric(horizontal: 12, vertical: 10),
+                child: Row(
                   children: [
-                    Text(
-                      'Экономия по выбранному транспорту: ${EcoFormatters.formatCo2Grams(exactCo2)}',
-                      style: EcoTypography.bodyMedium.copyWith(
-                        fontWeight: .w600,
+                    Expanded(
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text:
+                                  'Экономия: ${EcoFormatters.formatCo2Grams(exactCo2)}',
+                              style: EcoTypography.bodyMedium.copyWith(
+                                color: EcoColors.inkPrimary,
+                                fontWeight: .w600,
+                              ),
+                            ),
+                            TextSpan(
+                              text: ' · прирост $deltaLabel',
+                              style: EcoTypography.labelSmall.copyWith(
+                                color: EcoColors.inkSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: .ellipsis,
                       ),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(width: 8),
                     Text(
-                      'Прирост к базовому авторасчёту: ${deltaCo2 >= 0 ? '+${EcoFormatters.formatCo2Grams(deltaCo2)}' : EcoFormatters.formatCo2Grams(deltaCo2)}',
-                      style: EcoTypography.labelSmall,
+                      '$rateGPerKm\u00A0г/км',
+                      style: EcoTypography.caption.copyWith(
+                        color: stage.primary,
+                        fontWeight: .w600,
+                      ),
                     ),
                   ],
                 ),
               ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
             ElevatedButton(
               onPressed:
                   widget.detail.isEditable && !hasVehicleMotion && distM > 0.0
@@ -2127,10 +2183,26 @@ final class const _WastePointDetailSheet({
   required final bool isSubmitting,
   required final VoidCallback onClose,
   required final VoidCallback onNavigate,
-}) extends StatelessWidget {
+}) extends StatefulWidget {
+  @override
+  State<_WastePointDetailSheet> createState() => _WastePointDetailSheetState();
+}
+
+final class _WastePointDetailSheetState()
+    extends State<_WastePointDetailSheet> {
+  bool _isFeedbackExpanded = false;
+
+  @override
+  void didUpdateWidget(covariant _WastePointDetailSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.point.id != widget.point.id) {
+      _isFeedbackExpanded = false;
+    }
+  }
+
   static String _formatVerifiedLabel(String? iso) {
     if (iso == null || iso.isEmpty) {
-      return 'Ещё не проверялось пользователями';
+      return 'Не проверялось';
     }
     final dt = DateTime.tryParse(iso);
     if (dt == null) {
@@ -2145,6 +2217,7 @@ final class const _WastePointDetailSheet({
 
   @override
   Widget build(BuildContext context) {
+    final point = widget.point;
     final bloc = context.read<MapActivityBloc>();
     final verifiedLabel = _formatVerifiedLabel(point.lastVerifiedAt);
     final operatorText = point.operatorName?.trim();
@@ -2160,6 +2233,9 @@ final class const _WastePointDetailSheet({
     final badgeFg = isVerifiedActive
         ? stage.primary
         : (isUnverified ? EcoColors.warning : EcoColors.inkSecondary);
+    final sourceLine = operatorText != null && operatorText.isNotEmpty
+        ? '$operatorText · ${point.attributionText}'
+        : 'Источник: ${point.attributionText}';
 
     return Semantics(
       scopesRoute: true,
@@ -2214,28 +2290,23 @@ final class const _WastePointDetailSheet({
                       ),
                       IconButton(
                         tooltip: 'Закрыть карточку пункта',
-                        onPressed: onClose,
+                        onPressed: widget.onClose,
                         icon: const Icon(PhosphorIconsRegular.x),
                       ),
                     ],
                   ),
                   Text(
-                    '${point.status.labelRu} · $verifiedLabel · Подтверждений: ${EcoFormatters.formatInt(point.confirmationsCount)} · Жалоб: ${EcoFormatters.formatInt(point.issuesCount)}',
-                    style: EcoTypography.labelSmall,
+                    '${point.status.labelRu} · $verifiedLabel',
+                    style: EcoTypography.labelSmall.copyWith(
+                      color: EcoColors.inkSecondary,
+                    ),
                   ),
                   if (point.addressText case final address?) ...[
                     const SizedBox(height: 6),
                     Text(address, style: EcoTypography.bodyMedium),
                   ],
-                  if (operatorText != null && operatorText.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      'Оператор: $operatorText',
-                      style: EcoTypography.labelSmall,
-                    ),
-                  ],
                   if (hoursText != null && hoursText.isNotEmpty) ...[
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 4),
                     Text(
                       'Режим работы: $hoursText',
                       style: EcoTypography.labelSmall,
@@ -2243,8 +2314,10 @@ final class const _WastePointDetailSheet({
                   ],
                   const SizedBox(height: 4),
                   Text(
-                    'Источник: ${point.attributionText}',
-                    style: EcoTypography.labelSmall.copyWith(
+                    sourceLine,
+                    maxLines: 1,
+                    overflow: .ellipsis,
+                    style: EcoTypography.caption.copyWith(
                       color: EcoColors.inkSecondary,
                     ),
                   ),
@@ -2278,70 +2351,188 @@ final class const _WastePointDetailSheet({
                   ),
                   const SizedBox(height: 12),
                   ElevatedButton.icon(
-                    onPressed: onNavigate,
+                    onPressed: widget.onNavigate,
                     icon: const Icon(
                       PhosphorIconsRegular.navigationArrow,
                       size: 18,
                     ),
                     label: const Text(
-                      'Построить маршрут во внешнем навигаторе',
+                      'Построить маршрут',
+                      maxLines: 1,
+                      overflow: .ellipsis,
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Актуальна ли точка?',
-                    style: EcoTypography.labelSmall,
+                  const SizedBox(height: 10),
+                  const Divider(
+                    height: 1,
+                    thickness: 1,
+                    color: EcoColors.borderHairline,
                   ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children:
-                        [
-                              ReportType.confirmWorking,
-                              ReportType.overflowing,
-                              ReportType.missingBin,
-                              ReportType.wrongFractions,
-                            ]
-                            .map(
-                              (reportType) => ActionChip(
-                                avatar: Icon(
-                                  _reportChipIcon(reportType),
-                                  size: 16,
-                                  color: reportType == .confirmWorking
-                                      ? stage.primary
-                                      : EcoColors.inkSecondary,
+                  const SizedBox(height: 4),
+                  Semantics(
+                    button: true,
+                    expanded: _isFeedbackExpanded,
+                    label: 'Актуальна ли точка?',
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        onTap: () => setState(
+                          () => _isFeedbackExpanded = !_isFeedbackExpanded,
+                        ),
+                        borderRadius: const .all(.circular(10)),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 44),
+                          child: Padding(
+                            padding: const .symmetric(
+                              horizontal: 2,
+                              vertical: 8,
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Актуальна ли точка?',
+                                    style: EcoTypography.bodyMedium.copyWith(
+                                      color: EcoColors.inkPrimary,
+                                      fontWeight: .w600,
+                                    ),
+                                  ),
                                 ),
-                                label: reportType == .confirmWorking
-                                    ? Row(
-                                        mainAxisSize: .min,
-                                        children: [
-                                          Text('${reportType.labelRu} '),
-                                          EcoPointsText(
-                                            amount: 15,
-                                            showPlus: true,
-                                            glyphSize: 13,
-                                            style: EcoTypography.caption
-                                                .copyWith(
-                                                  color: EcoColors.inkPrimary,
-                                                  fontWeight: .w600,
-                                                ),
-                                          ),
-                                        ],
-                                      )
-                                    : Text(reportType.labelRu),
-                                onPressed: isSubmitting
-                                    ? null
-                                    : () => bloc.add(
-                                        MapWasteReportSubmitted(
-                                          pointId: point.id,
-                                          reportType: reportType,
-                                        ),
-                                      ),
-                              ),
-                            )
-                            .toList(),
+                                Icon(
+                                  _isFeedbackExpanded
+                                      ? PhosphorIconsRegular.caretUp
+                                      : PhosphorIconsRegular.caretDown,
+                                  size: 18,
+                                  color: EcoColors.inkSecondary,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
+                  if (_isFeedbackExpanded) ...[
+                    const SizedBox(height: 8),
+                    Opacity(
+                      opacity: widget.isSubmitting ? 0.55 : 1.0,
+                      child: Semantics(
+                        button: true,
+                        label: 'Работает, +15 экоинов',
+                        child: Material(
+                          color: stage.softTint,
+                          borderRadius: const .all(.circular(12)),
+                          clipBehavior: .antiAlias,
+                          child: InkWell(
+                            onTap: widget.isSubmitting
+                                ? null
+                                : () => bloc.add(
+                                    MapWasteReportSubmitted(
+                                      pointId: point.id,
+                                      reportType: .confirmWorking,
+                                    ),
+                                  ),
+                            borderRadius: const .all(.circular(12)),
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                borderRadius: const .all(.circular(12)),
+                                border: .fromBorderSide(
+                                  BorderSide(
+                                    color: stage.primary.withValues(
+                                      alpha: 0.22,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  minHeight: 46,
+                                ),
+                                child: Padding(
+                                  padding: const .symmetric(
+                                    horizontal: 14,
+                                    vertical: 10,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        PhosphorIconsRegular.checkCircle,
+                                        size: 18,
+                                        color: stage.primary,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        'Работает',
+                                        style: EcoTypography.bodyMedium
+                                            .copyWith(
+                                              color: stage.primary,
+                                              fontWeight: .w600,
+                                            ),
+                                      ),
+                                      const Spacer(),
+                                      EcoPointsText(
+                                        amount: 15,
+                                        showPlus: true,
+                                        glyphSize: 14,
+                                        style: EcoTypography.bodyMedium
+                                            .copyWith(
+                                              color: stage.primary,
+                                              fontWeight: .w700,
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _WasteIssueReportButton(
+                            label: 'Переполнен',
+                            disabled: widget.isSubmitting,
+                            onTap: () => bloc.add(
+                              MapWasteReportSubmitted(
+                                pointId: point.id,
+                                reportType: .overflowing,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _WasteIssueReportButton(
+                            label: 'Нет бака',
+                            disabled: widget.isSubmitting,
+                            onTap: () => bloc.add(
+                              MapWasteReportSubmitted(
+                                pointId: point.id,
+                                reportType: .missingBin,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _WasteIssueReportButton(
+                            label: 'Не те фракции',
+                            disabled: widget.isSubmitting,
+                            onTap: () => bloc.add(
+                              MapWasteReportSubmitted(
+                                pointId: point.id,
+                                reportType: .wrongFractions,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -2350,15 +2541,59 @@ final class const _WastePointDetailSheet({
       ),
     );
   }
+}
 
-  static IconData _reportChipIcon(ReportType type) => switch (type) {
-    .confirmWorking => PhosphorIconsRegular.checkCircle,
-    .overflowing => PhosphorIconsRegular.warning,
-    .missingBin => PhosphorIconsRegular.prohibit,
-    .wrongFractions => PhosphorIconsRegular.warningCircle,
-    .inaccessible => PhosphorIconsRegular.lockSimple,
-    .photoUpdate => PhosphorIconsRegular.camera,
-  };
+final class const _WasteIssueReportButton({
+  required final String label,
+  required final bool disabled,
+  required final VoidCallback onTap,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Opacity(
+    opacity: disabled ? 0.55 : 1.0,
+    child: Semantics(
+      button: true,
+      label: label,
+      child: Material(
+        color: EcoColors.surfacePrimary,
+        borderRadius: const .all(.circular(12)),
+        clipBehavior: .antiAlias,
+        child: InkWell(
+          onTap: disabled ? null : onTap,
+          borderRadius: const .all(.circular(12)),
+          child: DecoratedBox(
+            decoration: const BoxDecoration(
+              borderRadius: .all(.circular(12)),
+              border: .fromBorderSide(
+                BorderSide(color: EcoColors.borderHairline),
+              ),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Padding(
+                padding: const .symmetric(horizontal: 6, vertical: 10),
+                child: Center(
+                  child: FittedBox(
+                    fit: .scaleDown,
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      softWrap: false,
+                      textAlign: .center,
+                      style: EcoTypography.caption.copyWith(
+                        color: EcoColors.inkPrimary,
+                        fontWeight: .w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 final class const _SuggestWastePointSheet({

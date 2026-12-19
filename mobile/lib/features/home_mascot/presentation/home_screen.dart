@@ -125,7 +125,7 @@ final class const _HomeReadyBody({
             onOpenLedger: onOpenLedger,
           ),
           Padding(
-            padding: const .fromLTRB(16, 8, 16, 112),
+            padding: const .fromLTRB(16, 8, 16, 16),
             child: Column(
               crossAxisAlignment: .stretch,
               children: [
@@ -149,11 +149,11 @@ final class const _HomeReadyBody({
                   expanded: co2Expanded,
                   onToggle: onToggleCo2,
                 ),
-                const SizedBox(height: 20),
-                const _AddRouteCtaButton(),
               ],
             ),
           ),
+          const _AddRouteCtaButton(),
+          const SizedBox(height: 112),
         ],
       ),
     );
@@ -188,7 +188,7 @@ final class const _MascotHeroStage({
       child: SafeArea(
         bottom: false,
         child: Padding(
-          padding: const .fromLTRB(16, 10, 16, 16),
+          padding: const .fromLTRB(16, 10, 16, 12),
           child: Column(
             children: [
               _HomeTopBar(profile: profile, onOpenLedger: onOpenLedger),
@@ -202,14 +202,6 @@ final class const _MascotHeroStage({
                     equippedAccessoryCode: snapshot.equippedAccessoryCode,
                     isPointerSquinting: snapshot.isPointerSquinting,
                   ),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                snapshot.statusCaptionRu,
-                textAlign: .center,
-                style: EcoTypography.bodyStrong.copyWith(
-                  color: EcoColors.inkPrimary,
                 ),
               ),
             ],
@@ -502,8 +494,10 @@ final class const _ActivityCardHeader({
                 ],
               ),
             ),
-            _MetricStageIconBadge(
+            const SizedBox(width: 12),
+            _MetricCapsuleProgress(
               icon: PhosphorIconsRegular.footprints,
+              progress: metrics.stepGoalProgress,
               stage: stage,
             ),
           ],
@@ -634,8 +628,12 @@ final class const _Co2CardHeader({
                 ],
               ),
             ),
-            _MetricStageIconBadge(
+            const SizedBox(width: 12),
+            _MetricCapsuleProgress(
               icon: PhosphorIconsRegular.leaf,
+              progress: metrics.dailyCo2GoalGrams > 0
+                  ? metrics.totalCo2SavedGrams / metrics.dailyCo2GoalGrams
+                  : 0.0,
               stage: stage,
             ),
           ],
@@ -798,22 +796,67 @@ final class const _ExpandCornerBadge({required final bool expanded})
   );
 }
 
-final class const _MetricStageIconBadge({
+final class const _MetricCapsuleProgress({
   required final IconData icon,
+  required final double progress,
   required final EcoStage stage,
 }) extends StatelessWidget {
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 44,
-    height: 44,
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: stage.softTint,
-        borderRadius: const .all(.circular(12)),
+  Widget build(BuildContext context) {
+    final disableAnimations =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final clamped = progress.clamp(0.0, 1.0);
+    const totalWidth = 88.0;
+    const capsuleHeight = 32.0;
+    final fillWidth = clamped <= 0.0
+        ? 0.0
+        : capsuleHeight + (totalWidth - capsuleHeight) * clamped;
+
+    return SizedBox(
+      width: totalWidth,
+      height: capsuleHeight,
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          color: EcoColors.surfaceMuted,
+          borderRadius: .all(.circular(999)),
+          border: .fromBorderSide(BorderSide(color: EcoColors.borderHairline)),
+        ),
+        child: ClipRRect(
+          borderRadius: const .all(.circular(999)),
+          child: Stack(
+            alignment: .centerLeft,
+            children: [
+              AnimatedContainer(
+                duration: disableAnimations
+                    ? Duration.zero
+                    : EcoTheme.motionDuration,
+                curve: EcoTheme.motionCurve,
+                width: fillWidth,
+                height: capsuleHeight,
+                decoration: BoxDecoration(
+                  color: stage.primary,
+                  borderRadius: const .all(.circular(999)),
+                ),
+              ),
+              SizedBox(
+                width: capsuleHeight,
+                height: capsuleHeight,
+                child: Center(
+                  child: Icon(
+                    icon,
+                    size: 18,
+                    color: clamped > 0.0
+                        ? EcoColors.surfacePrimary
+                        : EcoColors.inkSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
-      child: Center(child: Icon(icon, size: 22, color: stage.primary)),
-    ),
-  );
+    );
+  }
 }
 
 final class const _SmallMetricCol({
@@ -836,23 +879,101 @@ final class const _AddRouteCtaButton() extends StatelessWidget {
   Widget build(BuildContext context) {
     final stage = EcoStageTheme.stageOf(context);
     return SizedBox(
-      height: 52,
-      child: ElevatedButton.icon(
-        onPressed: () => context.go(
-          '/map?mode=routes&r=${DateTime.now().microsecondsSinceEpoch}',
-        ),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: stage.primary,
-          foregroundColor: EcoColors.surfacePrimary,
-          shape: const RoundedRectangleBorder(
-            borderRadius: .all(.circular(16)),
+      height: 88,
+      child: Stack(
+        alignment: .bottomCenter,
+        children: [
+          Positioned.fill(
+            child: CustomPaint(
+              painter: _BottomArchBackdropPainter(
+                fillColor: stage.softTint,
+                borderColor: EcoColors.borderHairline,
+              ),
+            ),
           ),
-        ),
-        icon: const Icon(PhosphorIconsRegular.plus, size: 20),
-        label: const Text('Отметить маршрут на карте'),
+          Padding(
+            padding: const .only(bottom: 14),
+            child: Semantics(
+              button: true,
+              label: 'Отметить маршрут на карте',
+              child: Tooltip(
+                message: 'Отметить маршрут на карте',
+                child: SizedBox(
+                  width: 64,
+                  height: 48,
+                  child: Material(
+                    color: stage.primary,
+                    borderRadius: const .all(.circular(999)),
+                    child: InkWell(
+                      onTap: () => context.go(
+                        '/map?mode=routes&r=${DateTime.now().microsecondsSinceEpoch}',
+                      ),
+                      borderRadius: const .all(.circular(999)),
+                      child: const Center(
+                        child: Icon(
+                          PhosphorIconsRegular.plus,
+                          size: 24,
+                          color: EcoColors.surfacePrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
+}
+
+final class const _BottomArchBackdropPainter({
+  required final Color fillColor,
+  required final Color borderColor,
+}) extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final archTopY = size.height * 0.24;
+    final edgeY = size.height * 0.72;
+    final fillPath = Path()
+      ..moveTo(0, edgeY)
+      ..quadraticBezierTo(size.width * 0.5, -archTopY, size.width, edgeY)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+
+    final strokePath = Path()
+      ..moveTo(0, edgeY)
+      ..quadraticBezierTo(size.width * 0.5, -archTopY, size.width, edgeY);
+
+    final fillShader = LinearGradient(
+      begin: .topCenter,
+      end: .bottomCenter,
+      colors: [fillColor, EcoColors.canvas],
+      stops: const [0.45, 1.0],
+    ).createShader(Offset.zero & size);
+
+    canvas
+      ..drawPath(
+        fillPath,
+        Paint()
+          ..shader = fillShader
+          ..style = .fill,
+      )
+      ..drawPath(
+        strokePath,
+        Paint()
+          ..color = borderColor
+          ..style = .stroke
+          ..strokeWidth = 1.0,
+      );
+  }
+
+  @override
+  bool shouldRepaint(covariant _BottomArchBackdropPainter oldDelegate) =>
+      oldDelegate.fillColor != fillColor ||
+      oldDelegate.borderColor != borderColor;
 }
 
 final class const _PointsSummarySheet({required final UserProfile profile})

@@ -157,6 +157,26 @@ final class DioClient({
     parser: parser,
   );
 
+  Future<void> sendDetachedWithToken({
+    required String method,
+    required String path,
+    required String accessToken,
+    Object? data,
+  }) async {
+    try {
+      await _bareRefreshDio.request<Object?>(
+        path,
+        data: data,
+        options: Options(
+          method: method,
+          headers: <String, Object?>{'Authorization': 'Bearer $accessToken'},
+        ),
+      );
+    } on DioException {
+      return;
+    }
+  }
+
   Future<Result<Object?, AppError>> sendRaw(
     String method,
     String path, {
