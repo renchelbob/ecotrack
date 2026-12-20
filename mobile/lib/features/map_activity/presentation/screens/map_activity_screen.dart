@@ -30,8 +30,7 @@ const String _defaultCartoApiKey = String.fromEnvironment('CARTO_API_KEY');
 const String _envMapTileUrlTemplate = String.fromEnvironment(
   'MAP_TILE_URL_TEMPLATE',
 );
-const String _baseOpenFreeMapUrl =
-    'https://tiles.openfreemap.org/planet/{z}/{x}/{y}.png';
+const String _baseOsmTileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const String _baseCartoLightUrl =
     'https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png';
 
@@ -49,9 +48,7 @@ String _resolveCartoTileUrl(String template, String apiKey) {
 }
 
 final String _defaultMapTileUrlTemplate = _resolveCartoTileUrl(
-  _envMapTileUrlTemplate.isNotEmpty
-      ? _envMapTileUrlTemplate
-      : _baseOpenFreeMapUrl,
+  _envMapTileUrlTemplate.isNotEmpty ? _envMapTileUrlTemplate : _baseOsmTileUrl,
   _defaultCartoApiKey,
 );
 final String _fallbackMapTileUrlTemplate = _resolveCartoTileUrl(
