@@ -80,12 +80,16 @@ jobs:
               "GOOGLE_OAUTH_CLIENT_ID",
               "GOOGLE_OAUTH_REDIRECT_URI",
               "CARTO_API_KEY",
-              "MAP_TILE_URL_TEMPLATE",
           )
           for key in optional_keys:
               value = os.environ.get(key, "").strip()
               if value:
                   defines[key] = value
+
+          defines["MAP_TILE_URL_TEMPLATE"] = (
+              os.environ.get("MAP_TILE_URL_TEMPLATE", "").strip()
+              or "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+          )
 
           out_path = Path(os.environ["RUNNER_TEMP"]) / "dart_defines.json"
           out_path.write_text(json.dumps(defines, ensure_ascii=False), encoding="utf-8")
